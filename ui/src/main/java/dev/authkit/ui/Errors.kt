@@ -19,7 +19,15 @@ internal fun AuthKitStrings.messageFor(error: Throwable): String? = when (error)
         error.code == AuthKitException.TOO_MANY_ATTEMPTS -> errorTooManyAttempts
         error.code == AuthKitException.LINK_EMAIL_UNVERIFIED -> errorLinkEmailUnverified
         error.code == AuthKitException.LINK_ALREADY_LINKED_ELSEWHERE -> errorLinkedElsewhere
-        error.code == AuthKitException.LINK_CODE_INVALID -> errorLinkExpired
+        error.code == AuthKitException.ACCOUNT_ALREADY_LINKED -> errorLinkedElsewhere
+        // The ticket or verifier didn't hold up (expired, app restarted mid-way, another user):
+        // starting over is the fix.
+        error.code in setOf(
+            AuthKitException.LINK_CODE_INVALID,
+            AuthKitException.INVALID_TICKET,
+            AuthKitException.INVALID_CODE_VERIFIER,
+            AuthKitException.USER_MISMATCH
+        ) -> errorLinkExpired
         error.status == HTTP_TOO_MANY_REQUESTS -> errorRateLimited
         error.needsFreshSignIn() -> errorSignInAgain
         else -> errorGeneric

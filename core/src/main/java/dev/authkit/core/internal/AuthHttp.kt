@@ -74,7 +74,7 @@ internal class AuthHttp(private val config: AuthKitConfig, baseClient: OkHttpCli
             } catch (e: IOException) {
                 throw AuthKitException.Network(e)
             }
-            if (!it.isSuccessful) throw serverError(it.code, body)
+            if (!it.isSuccessful) throw serverError(it.code, body, it.header("Retry-After"))
             HttpResult(it.code, body, it.header("set-auth-token"))
         }
     }
@@ -109,10 +109,11 @@ internal class AuthHttp(private val config: AuthKitConfig, baseClient: OkHttpCli
         const val CHALLENGE_COOKIE = "better-auth-passkey"
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
-        fun serverError(status: Int, body: String): AuthKitException.Server {
+        fun serverError(status: Int, body: String, retryAfter: String? = null): AuthKitException.Server {
             val parsed = runCatching { AuthJson.decodeFromString<ErrorBody>(body) }.getOrNull()
             val message = parsed?.message?.takeIf { it.isNotBlank() } ?: body.take(200).ifBlank { "HTTP $status" }
-            return AuthKitException.Server(status, parsed?.code, message)
+            // Retry-After is seconds here; an HTTP date isn't worth parsing for a hint.
+            return AuthKitException.Server(status, parsed?.code, message, retryAfter?.trim()?.toLongOrNull())
         }
     }
 }

@@ -9,7 +9,7 @@
 # SERVER_REPO points at the server checkout (default ../server next to this repo).
 set -euo pipefail
 
-SERVER_IMAGE="${SERVER_IMAGE:-auth-kit-server:0.1.2}"   # the server version tests are pinned to
+SERVER_IMAGE="${SERVER_IMAGE:-auth-kit-server:0.1.3}"   # the server version tests are pinned to
 PROJECT=authkit-android
 export AUTH_PORT=3140 BACKEND_PORT=3240 PG_PORT=5438 AUTH_KIT_IMAGE="$SERVER_IMAGE"
 # Placeholder Google client: turns the provider on so native linking can start. Nothing calls

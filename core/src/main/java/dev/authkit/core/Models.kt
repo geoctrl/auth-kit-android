@@ -105,7 +105,10 @@ internal data class UnlinkBody(@SerialName("accountId") val accountId: String)
 internal data class IdBody(val id: String)
 
 @Serializable
-internal data class LinkIntentBody(val provider: String, val redirect: String)
+internal data class LinkIntentBody(val provider: String, val redirect: String, val codeChallenge: String)
+
+@Serializable
+internal data class LinkConfirmBody(val ticket: String, val codeVerifier: String)
 
 @Serializable
 internal data class LinkIntentResponse(val url: String, val expiresIn: Int? = null)

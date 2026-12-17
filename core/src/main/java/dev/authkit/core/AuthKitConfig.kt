@@ -42,6 +42,6 @@ public class AuthKitConfig(
 
     public companion object {
         /** Server versions this release is tested against. */
-        public const val SUPPORTED_SERVER: String = ">=0.1.0 <0.2.0"
+        public const val SUPPORTED_SERVER: String = ">=0.1.3 <0.2.0"
     }
 }

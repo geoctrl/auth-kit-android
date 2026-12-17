@@ -7,7 +7,9 @@ public sealed class AuthKitException(message: String, cause: Throwable? = null) 
         public val status: Int,
         public val code: String?,
         /** The server's own message, e.g. the backend's text for a refused sign-up. */
-        public val serverMessage: String
+        public val serverMessage: String,
+        /** Seconds from `Retry-After` on a 429, when the server sent one. */
+        public val retryAfterSeconds: Long? = null
     ) : AuthKitException("$status ${code ?: ""}: $serverMessage".trim())
 
     /** No answer: offline, DNS, TLS, timeout. */
@@ -39,6 +41,13 @@ public sealed class AuthKitException(message: String, cause: Throwable? = null) 
         public const val LINK_ALREADY_LINKED_ELSEWHERE: String = "account_already_linked_to_different_user"
         public const val LINK_CODE_INVALID: String = "invalid_link_code"
         public const val LINK_SESSION_EXPIRED: String = "session_expired"
+
+        /** Errors from `/native/link-confirm`. */
+        public const val INVALID_TICKET: String = "INVALID_TICKET"
+        public const val INVALID_CODE_VERIFIER: String = "INVALID_CODE_VERIFIER"
+        public const val USER_MISMATCH: String = "USER_MISMATCH"
+        public const val ACCOUNT_ALREADY_LINKED: String = "ACCOUNT_ALREADY_LINKED"
+        public const val TOO_MANY_REQUESTS: String = "TOO_MANY_REQUESTS"
     }
 }
 

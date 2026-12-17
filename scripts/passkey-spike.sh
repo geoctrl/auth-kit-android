@@ -10,7 +10,7 @@
 set -euo pipefail
 
 APP_ID="${APP_ID:-app.fullplate.passkeyspike}"
-SERVER_IMAGE="${SERVER_IMAGE:-auth-kit-server:0.1.2}"
+SERVER_IMAGE="${SERVER_IMAGE:-auth-kit-server:0.1.3}"
 PROJECT=authkit-android-spike
 export AUTH_PORT=3140 BACKEND_PORT=3240 PG_PORT=5438 AUTH_KIT_IMAGE="$SERVER_IMAGE"
 

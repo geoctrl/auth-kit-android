@@ -125,8 +125,9 @@ class AccountModelTest {
         val url = linking.startLink("apple")
         assertEquals("/api/auth-kit/native/link", url?.encodedPath)
 
+        server.enqueue(ok("""{"linked":true,"providerId":"apple"}"""))
         server.enqueue(ok("""[{"id":"a2","providerId":"apple","accountId":"x","userId":"u1","scopes":[]}]"""))
-        linking.completeLink("authkit-dev://auth/callback?result=linked")
+        linking.completeLink("authkit-dev://auth/callback?result=pending&ticket=t1")
         assertEquals(listOf("apple"), linking.state.value.accounts.map { it.providerId })
         assertEquals("Apple is connected.", linking.state.value.notice)
     }

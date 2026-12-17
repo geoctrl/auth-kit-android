@@ -3,6 +3,7 @@ package dev.authkit.core
 import dev.authkit.core.internal.AuthHttp
 import dev.authkit.core.internal.AuthJson
 import dev.authkit.core.internal.HttpResult
+import dev.authkit.core.internal.Pkce
 import dev.authkit.core.internal.TokenCache
 import dev.authkit.core.okhttp.AuthKitInterceptor
 import dev.authkit.core.passkey.PasskeyAuthenticator
@@ -164,15 +165,20 @@ public class AuthClient(
     // Linking a redirect-only provider (Apple on Android) to the signed-in user
 
     /**
-     * Asks the server for a one-time link URL (`/api/auth-kit/native/link-intent`, server 0.1.2+)
-     * and marks a link as pending. Open the URL in a Custom Tab; the app link it ends at goes to
+     * Asks the server for a one-time link URL (`/api/auth-kit/native/link-intent`, server 0.1.3+)
+     * and marks a link as pending. Open the URL in a Custom Tab (it keeps cookies across the
+     * provider round trip, which the flow needs); the app link it ends at goes to
      * [completeRedirectLink]. The URL carries a single-use 3-minute code, never the session token.
+     *
+     * A PKCE-style verifier binds the link to this app: only its SHA-256 goes to the server, and
+     * the ticket the browser brings back is worthless without it.
      */
     public suspend fun startRedirectLink(provider: String): HttpUrl {
         val redirect = config.redirectUri ?: throw AuthKitException.Unexpected("AuthKitConfig.redirectUri is not set")
+        val verifier = Pkce.newVerifier()
         val result = http.post(
             config.kit("native/link-intent"),
-            encode(LinkIntentBody(provider, redirect)),
+            encode(LinkIntentBody(provider, redirect, Pkce.challenge(verifier))),
             bearer = requireToken()
         )
         val url = decode<LinkIntentResponse>(result.body).url.toHttpUrlOrNull()
@@ -182,24 +188,42 @@ public class AuthClient(
             throw AuthKitException.Unexpected("Link URL is not on the auth server")
         }
         store.remove(KEY_REDIRECT)
-        store.put(KEY_LINK, "$provider|${clockMillis()}")
+        // Encrypted like the session: Android often kills the app while the Custom Tab is open.
+        store.put(KEY_LINK, "$provider|${clockMillis()}|$verifier")
         return url
     }
 
     /**
-     * Finishes a link from the app link (`<redirectUri>?result=linked` or `?error=<code>`) and
-     * returns the linked accounts, fetched fresh: `result=linked` is unsigned, so it's only a hint.
-     * Errors throw [AuthKitException.Server] with the code, e.g. `unable_to_link_account` (the
-     * provider's email isn't verified) or `account_already_linked_to_different_user`.
+     * Finishes a link from the app link and returns the linked accounts, fetched fresh.
+     * - `?result=pending&ticket=…`: confirms with `/native/link-confirm` and the verifier.
+     * - `?result=linked`: the provider was already linked to this user.
+     * - `?error=<code>`: throws [AuthKitException.Server] with the code, e.g.
+     *   `unable_to_link_account` or `account_already_linked_to_different_user`.
+     * Confirm errors: `INVALID_TICKET`, `INVALID_CODE_VERIFIER`, `USER_MISMATCH`,
+     * `ACCOUNT_ALREADY_LINKED`. Only a link this app started is confirmed.
      */
     public suspend fun completeRedirectLink(url: String): List<LinkedAccount> {
         if (!isRedirect(url)) throw AuthKitException.Unexpected("Not this app's redirect URI")
-        val pending = startedRecently(KEY_LINK)
+        val pending = store.get(KEY_LINK)
+        val verifier = pending?.split('|')?.getOrNull(2)
+        val started = startedRecently(KEY_LINK)
         store.remove(KEY_LINK)
-        if (!pending) throw AuthKitException.Unexpected("No link pending")
+        if (!started || verifier == null) throw AuthKitException.Unexpected("No link pending")
         val params = query(url)
         params["error"]?.let { throw AuthKitException.Server(HTTP_BAD_REQUEST, it, params["message"] ?: it) }
-        if (params["result"] != "linked") throw AuthKitException.Unexpected("Link redirect has no result")
+        when (params["result"]) {
+            "pending" -> {
+                val ticket = params["ticket"]?.takeIf { it.isNotBlank() }
+                    ?: throw AuthKitException.Unexpected("Link redirect has no ticket")
+                http.post(
+                    config.kit("native/link-confirm"),
+                    encode(LinkConfirmBody(ticket, verifier)),
+                    bearer = requireToken()
+                )
+            }
+            "linked" -> Unit
+            else -> throw AuthKitException.Unexpected("Link redirect has no result")
+        }
         return listAccounts()
     }
 
@@ -331,7 +355,7 @@ public class AuthClient(
     }
 
     private fun startedRecently(key: String): Boolean {
-        val startedAt = store.get(key)?.substringAfter('|')?.toLongOrNull() ?: return false
+        val startedAt = store.get(key)?.split('|')?.getOrNull(1)?.toLongOrNull() ?: return false
         return clockMillis() - startedAt <= REDIRECT_MAX_AGE_MS
     }
 

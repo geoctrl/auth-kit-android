@@ -42,10 +42,9 @@ class DevStackIntegrationTest {
         assumeTrue(authUrl != null && backendUrl != null)
         val health = http.newCall(Request.Builder().url("$authUrl/health").build()).execute().use { it.body!!.string() }
         val version = Json.parseToJsonElement(health).jsonObject["version"]!!.jsonPrimitive.content
-        // AuthKitConfig.SUPPORTED_SERVER is ">=0.1.0 <0.2.0".
         assertTrue(version, version.startsWith("0.1."))
-        // Native linking needs 0.1.2+.
-        assertTrue(version, (version.substringAfterLast('.').toIntOrNull() ?: 0) >= 2)
+        // AuthKitConfig.SUPPORTED_SERVER is ">=0.1.3 <0.2.0" (native link confirm).
+        assertTrue(version, (version.substringAfterLast('.').toIntOrNull() ?: 0) >= 3)
     }
 
     @Test fun emailCodeSignInTokenAccountsAndDelete() = runBlocking {
@@ -139,6 +138,17 @@ class DevStackIntegrationTest {
         assertTrue(location, location.startsWith(redirect))
         val error = runCatching { client.completeRedirectLink(location) }.exceptionOrNull()
         assertEquals("$error", AuthKitException.LINK_CODE_INVALID, (error as AuthKitException.Server).code)
+
+        // 0.1.3: a ticket must be confirmed with this link's verifier. A made-up ticket is refused
+        // by the real link-confirm (JSON body, bearer, no Origin).
+        client.startRedirectLink("google")
+        val bogus = runCatching { client.completeRedirectLink("$redirect?result=pending&ticket=not-a-ticket") }
+            .exceptionOrNull()
+        assertEquals("$bogus", AuthKitException.INVALID_TICKET, (bogus as AuthKitException.Server).code)
+        // And with no link pending, a ticket is never even sent.
+        val unsolicited = runCatching { client.completeRedirectLink("$redirect?result=pending&ticket=x") }
+            .exceptionOrNull()
+        assertTrue("$unsolicited", unsolicited is AuthKitException.Unexpected)
 
         client.deleteAccount()
         Unit

@@ -6,7 +6,7 @@ Kotlin library for Android apps that sign in through an [auth-kit server](../ser
 - **`ui`** (optional): Compose sign-in and account screens. Strings come from your app; colors and type from your `MaterialTheme`.
 - **`sample`**: the passkey spike harness. Not published.
 
-**Supported server versions:** `>=0.1.0 <0.2.0` (`AuthKitConfig.SUPPORTED_SERVER`); linking a redirect provider needs `>=0.1.2`. Tests run against `auth-kit-server:0.1.2`.
+**Supported server versions:** `>=0.1.3 <0.2.0` (`AuthKitConfig.SUPPORTED_SERVER`). 0.1.3 changed native linking (a confirm step); this release doesn't work with older servers for linking. Tests run against `auth-kit-server:0.1.3`.
 **Requires:** minSdk 28, Java 17. Group `dev.authkit` is a placeholder until the GitHub owner is chosen.
 
 ## Add the dependency
@@ -30,8 +30,8 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("dev.authkit:core:0.1.1")
-    implementation("dev.authkit:ui:0.1.1") // optional
+    implementation("dev.authkit:core:0.1.2")
+    implementation("dev.authkit:ui:0.1.2") // optional
 }
 ```
 
@@ -88,13 +88,14 @@ CustomTabs.open(activity, auth.startRedirectSignIn("apple"))
 
 // Linked sign-ins
 auth.listAccounts(); auth.linkWithIdToken("google", token, nonce); auth.unlinkAccount(account.id)
-// Link a redirect-only provider (Apple on Android; server 0.1.2+)
-CustomTabs.open(activity, auth.startRedirectLink("apple"))
+// Link a redirect-only provider (Apple on Android; server 0.1.3+). The client makes a
+// verifier, sends its SHA-256, and confirms the ticket the browser brings back with it.
+CustomTabs.open(activity, auth.startRedirectLink("apple"))  // a Custom Tab keeps cookies, which the flow needs
 
 // One redirect URI serves both browser flows; route the app link by what's pending:
 when (auth.pendingRedirect()) {
     RedirectKind.SignIn -> auth.completeRedirectSignIn(url)
-    RedirectKind.Link -> auth.completeRedirectLink(url)   // fresh list-accounts; errors carry the code
+    RedirectKind.Link -> auth.completeRedirectLink(url)   // confirms the ticket, returns fresh list-accounts
     null -> {}                                           // not ours, or expired
 }
 
@@ -111,7 +112,7 @@ val api = OkHttpClient.Builder().addInterceptor(auth.backendInterceptor()).build
 
 Or call `auth.backendToken()` yourself. It's cached, refreshed when under 60 s remain, and concurrent calls share one request. Pass the JWT the backend rejected as `rejected` to force a new one.
 
-**Errors:** everything throws `AuthKitException`: `Server(status, code, serverMessage)`, `Network`, `Cancelled` (the user closed a sheet; show nothing), `NoCredential`, `NotSignedIn`, `Unexpected`. `error.needsFreshSignIn()` is true when unlinking or deleting needs a sign-in from the last day: sign the user in again, then retry.
+**Errors:** everything throws `AuthKitException`: `Server(status, code, serverMessage, retryAfterSeconds)` (`retryAfterSeconds` from `Retry-After` on a 429), `Network`, `Cancelled` (the user closed a sheet; show nothing), `NoCredential`, `NotSignedIn`, `Unexpected`. `error.needsFreshSignIn()` is true when unlinking or deleting needs a sign-in from the last day: sign the user in again, then retry.
 
 ## Use with the UI
 
@@ -146,11 +147,11 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./gradlew build                       # compile, unit tests, Android lint, ktlint
 ~/Library/Android/sdk/emulator/emulator -avd fp_pixel &
 ./gradlew connectedDebugAndroidTest   # Keystore and Compose tests on the emulator
-scripts/dev-stack.sh up               # server dev stack on ports 3140/3240/5438, image auth-kit-server:0.1.2
+scripts/dev-stack.sh up               # server dev stack on ports 3140/3240/5438, image auth-kit-server:0.1.3
 scripts/dev-stack.sh test             # integration tests: JVM (localhost) and emulator (10.0.2.2)
 scripts/dev-stack.sh down
 ```
 
-The integration tests are skipped unless `AUTHKIT_AUTH_URL`/`AUTHKIT_BACKEND_URL` are set (JVM) or the `authkitAuthUrl`/`authkitBackendUrl` instrumentation arguments are given (emulator). See `.env.example`. They sign in with an email code read from the server's fake backend, mint a JWT, and run passkey registration and sign-in with a software authenticator using an `android:apk-key-hash:` origin. They also check the sign-up gate and delete the account. The link test checks link-intent validation (`PROVIDER_NOT_FOUND`, `INVALID_REDIRECT`), that the link URL carries no session token and sets no session cookie, and that a reused link ends in `invalid_link_code`. `dev-stack.sh` turns Google on with placeholder IDs for this; the test stops at the redirect to Google.
+The integration tests are skipped unless `AUTHKIT_AUTH_URL`/`AUTHKIT_BACKEND_URL` are set (JVM) or the `authkitAuthUrl`/`authkitBackendUrl` instrumentation arguments are given (emulator). See `.env.example`. They sign in with an email code read from the server's fake backend, mint a JWT, and run passkey registration and sign-in with a software authenticator using an `android:apk-key-hash:` origin. They also check the sign-up gate and delete the account. The link test checks link-intent validation (`PROVIDER_NOT_FOUND`, `INVALID_REDIRECT`), that the link URL carries no session token and sets no session cookie, that a reused link ends in `invalid_link_code`, and that the real `link-confirm` refuses a made-up ticket (`INVALID_TICKET`). `dev-stack.sh` turns Google on with placeholder IDs for this; the test stops at the redirect to Google.
 
 `./gradlew publishToMavenLocal` builds the `core` and `ui` AARs locally.
