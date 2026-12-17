@@ -1,0 +1,132 @@
+package dev.authkit.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.authkit.core.AuthClient
+import dev.authkit.core.passkey.CredentialManagerPasskeys
+import kotlinx.coroutines.launch
+
+/**
+ * The account screen: who's signed in, linked sign-in methods, passkeys, sign out and delete
+ * account (required in-app by the App Store; Play expects it too).
+ */
+@Composable
+public fun AccountScreen(
+    client: AuthClient,
+    modifier: Modifier = Modifier,
+    strings: AuthKitStrings = AuthKitStrings.Default,
+    showPasskeys: Boolean = true,
+    model: AccountModel = remember(client, strings) { AccountModel(client, strings) }
+) {
+    val state by model.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    LaunchedEffect(model) { model.load() }
+
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(strings.accountTitle, style = MaterialTheme.typography.headlineMedium)
+        client.currentUser?.let { Text(strings.signedInAs(it.email), style = MaterialTheme.typography.bodyMedium) }
+
+        Text(strings.signInMethods, style = MaterialTheme.typography.titleMedium)
+        state.accounts.forEach { account ->
+            ItemRow(
+                label = strings.providerName(account.providerId),
+                action = strings.remove.takeIf { model.canUnlink(account) },
+                enabled = !state.busy,
+                tag = "authkit.account.${account.providerId}"
+            ) { scope.launch { model.unlink(account) } }
+        }
+
+        if (showPasskeys) {
+            Text(strings.passkeys, style = MaterialTheme.typography.titleMedium)
+            state.passkeys.forEach { passkey ->
+                ItemRow(
+                    label = passkey.name ?: strings.unnamedPasskey,
+                    action = strings.remove,
+                    enabled = !state.busy,
+                    tag = "authkit.passkey.${passkey.id}"
+                ) { scope.launch { model.removePasskey(passkey) } }
+            }
+            OutlinedButton(
+                onClick = {
+                    val activity = context.findActivity() ?: return@OutlinedButton
+                    scope.launch { model.addPasskey(CredentialManagerPasskeys(activity)) }
+                },
+                enabled = !state.busy,
+                modifier = Modifier.fillMaxWidth().testTag("authkit.addPasskey")
+            ) { Text(strings.addPasskey) }
+        }
+
+        state.notice?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("authkit.notice"))
+        }
+        state.error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("authkit.error"))
+        }
+
+        OutlinedButton(
+            onClick = { scope.launch { model.signOut() } },
+            enabled = !state.busy,
+            modifier = Modifier.fillMaxWidth().testTag("authkit.signOut")
+        ) { Text(strings.signOut) }
+        TextButton(
+            onClick = model::askToDelete,
+            enabled = !state.busy,
+            modifier = Modifier.fillMaxWidth().testTag("authkit.deleteAccount")
+        ) { Text(strings.deleteAccount, color = MaterialTheme.colorScheme.error) }
+    }
+
+    if (state.confirmingDelete) {
+        AlertDialog(
+            onDismissRequest = model::cancelDelete,
+            title = { Text(strings.deleteAccountConfirmTitle) },
+            text = { Text(strings.deleteAccountConfirmBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = { scope.launch { model.confirmDelete() } },
+                    modifier = Modifier.testTag("authkit.confirmDelete")
+                ) { Text(strings.deleteAccountConfirm, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = model::cancelDelete) { Text(strings.cancel) } }
+        )
+    }
+}
+
+@Composable
+private fun ItemRow(label: String, action: String?, enabled: Boolean, tag: String, onAction: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth().testTag(tag)
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        if (action != null) TextButton(onClick = onAction, enabled = enabled) { Text(action) }
+    }
+}

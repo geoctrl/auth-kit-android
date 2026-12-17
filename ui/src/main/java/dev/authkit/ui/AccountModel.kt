@@ -1,0 +1,99 @@
+package dev.authkit.ui
+
+import dev.authkit.core.AuthClient
+import dev.authkit.core.DeleteAccountResult
+import dev.authkit.core.LinkedAccount
+import dev.authkit.core.Passkey
+import dev.authkit.core.passkey.PasskeyAuthenticator
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+public data class AccountUiState(
+    val accounts: List<LinkedAccount> = emptyList(),
+    val passkeys: List<Passkey> = emptyList(),
+    val loading: Boolean = false,
+    val busy: Boolean = false,
+    val confirmingDelete: Boolean = false,
+    val notice: String? = null,
+    val error: String? = null
+)
+
+/** The account screen's state and actions: linked sign-ins, passkeys, sign out, delete. */
+public class AccountModel(
+    private val client: AuthClient,
+    private val strings: AuthKitStrings = AuthKitStrings.Default
+) {
+    private val mutable = MutableStateFlow(AccountUiState())
+    public val state: StateFlow<AccountUiState> = mutable.asStateFlow()
+
+    public suspend fun load() {
+        mutable.update { it.copy(loading = true, error = null) }
+        try {
+            val accounts = client.listAccounts()
+            // Passkeys are optional on the server; their absence isn't an error here.
+            val passkeys = runCatching { client.listPasskeys() }.getOrDefault(emptyList())
+            mutable.update { it.copy(accounts = accounts, passkeys = passkeys, loading = false) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            mutable.update { it.copy(loading = false, error = strings.messageFor(e)) }
+        }
+    }
+
+    /**
+     * Any linked provider can go: an email code always works as a way back in (server >= 0.1.1
+     * allows unlinking the last provider). Needs a sign-in from the last day; otherwise the error
+     * asks the user to sign in again.
+     */
+    public fun canUnlink(account: LinkedAccount): Boolean = account in state.value.accounts
+
+    public suspend fun unlink(account: LinkedAccount) {
+        action { client.unlinkAccount(account.id) }?.let { load() }
+    }
+
+    public suspend fun addPasskey(authenticator: PasskeyAuthenticator, name: String? = null) {
+        action { client.registerPasskey(authenticator, name) }?.let { load() }
+    }
+
+    public suspend fun removePasskey(passkey: Passkey) {
+        action { client.deletePasskey(passkey.id) }?.let { load() }
+    }
+
+    public suspend fun signOut() {
+        client.signOut()
+    }
+
+    public fun askToDelete() {
+        mutable.update { it.copy(confirmingDelete = true, error = null) }
+    }
+
+    public fun cancelDelete() {
+        mutable.update { it.copy(confirmingDelete = false) }
+    }
+
+    public suspend fun confirmDelete() {
+        mutable.update { it.copy(confirmingDelete = false) }
+        when (action { client.deleteAccount() }) {
+            DeleteAccountResult.ConfirmationEmailSent -> mutable.update {
+                it.copy(notice = strings.deleteAccountEmailSent)
+            }
+            DeleteAccountResult.Deleted, null -> Unit
+        }
+    }
+
+    private suspend fun <T> action(block: suspend () -> T): T? {
+        if (state.value.busy) return null
+        mutable.update { it.copy(busy = true, error = null, notice = null) }
+        return try {
+            block().also { mutable.update { it.copy(busy = false) } }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            mutable.update { it.copy(busy = false) }
+            throw e
+        } catch (e: Exception) {
+            mutable.update { it.copy(busy = false, error = strings.messageFor(e)) }
+            null
+        }
+    }
+}

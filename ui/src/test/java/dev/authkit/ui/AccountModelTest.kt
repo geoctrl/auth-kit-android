@@ -1,0 +1,111 @@
+package dev.authkit.ui
+
+import dev.authkit.core.AuthClient
+import dev.authkit.core.AuthKitConfig
+import dev.authkit.core.AuthState
+import dev.authkit.core.storage.InMemorySessionStore
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AccountModelTest {
+    private val server = MockWebServer().also { it.start() }
+    private val client = AuthClient(AuthKitConfig(server.url("/").toString()), InMemorySessionStore())
+    private val model = AccountModel(client)
+    private val google =
+        """{"id":"a1","providerId":"google","accountId":"g1","userId":"u1","createdAt":"x","updatedAt":"x","scopes":[]}"""
+
+    @After fun tearDown() = server.shutdown()
+
+    private suspend fun signIn() {
+        server.enqueue(ok("""{"token":"s","user":$USER}"""))
+        client.verifyEmailCode("a@b.com", "123456")
+        server.takeRequest(1, TimeUnit.SECONDS)
+    }
+
+    private fun drain() {
+        while (server.takeRequest(100, TimeUnit.MILLISECONDS) != null) Unit
+    }
+
+    @Test fun `loads accounts and passkeys`() = runTest {
+        signIn()
+        server.enqueue(ok("[$google]"))
+        server.enqueue(ok("""[{"id":"pk1","name":"Pixel"}]"""))
+        model.load()
+        assertEquals(1, model.state.value.accounts.size)
+        assertEquals("Pixel", model.state.value.passkeys.single().name)
+        assertTrue(model.canUnlink(model.state.value.accounts.single()))
+    }
+
+    @Test fun `email-only users have no accounts, and missing passkeys aren't an error`() = runTest {
+        signIn()
+        server.enqueue(ok("[]"))
+        server.enqueue(err(404, "NOT_FOUND"))
+        model.load()
+        assertTrue(model.state.value.accounts.isEmpty())
+        assertEquals(null, model.state.value.error)
+    }
+
+    @Test fun `unlink without a fresh session asks to sign in again`() = runTest {
+        signIn()
+        server.enqueue(ok("[$google]"))
+        server.enqueue(ok("[]"))
+        model.load()
+        server.enqueue(err(403, "SESSION_NOT_FRESH"))
+        model.unlink(model.state.value.accounts.single())
+        assertEquals(AuthKitStrings().errorSignInAgain, model.state.value.error)
+        assertFalse(model.state.value.busy)
+    }
+
+    @Test fun `unlink reloads`() = runTest {
+        signIn()
+        server.enqueue(ok("[$google]"))
+        server.enqueue(ok("[]"))
+        model.load()
+        server.enqueue(ok("""{"status":true}"""))
+        server.enqueue(ok("[]"))
+        server.enqueue(ok("[]"))
+        model.unlink(model.state.value.accounts.single())
+        assertTrue(model.state.value.accounts.isEmpty())
+    }
+
+    @Test fun `delete asks first, then signs out`() = runTest {
+        signIn()
+        model.askToDelete()
+        assertTrue(model.state.value.confirmingDelete)
+        model.cancelDelete()
+        assertFalse(model.state.value.confirmingDelete)
+        model.askToDelete()
+        server.enqueue(ok("""{"success":true}"""))
+        model.confirmDelete()
+        assertEquals(AuthState.SignedOut, client.state.value)
+    }
+
+    @Test fun `delete with a stale session asks to sign in again`() = runTest {
+        signIn()
+        server.enqueue(err(400, "SESSION_EXPIRED"))
+        model.confirmDelete()
+        assertEquals(AuthKitStrings().errorSignInAgain, model.state.value.error)
+        assertTrue(client.state.value is AuthState.SignedIn)
+    }
+
+    @Test fun `delete by email confirmation shows a notice`() = runTest {
+        signIn()
+        server.enqueue(ok("""{"success":true,"message":"Verification email sent"}"""))
+        model.confirmDelete()
+        assertEquals(AuthKitStrings().deleteAccountEmailSent, model.state.value.notice)
+    }
+
+    @Test fun `sign out`() = runTest {
+        signIn()
+        server.enqueue(ok("{}"))
+        model.signOut()
+        assertEquals(AuthState.SignedOut, client.state.value)
+        drain()
+    }
+}
