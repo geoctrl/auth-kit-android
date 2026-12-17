@@ -30,6 +30,8 @@ import kotlinx.coroutines.launch
 /**
  * The account screen: who's signed in, linked sign-in methods, passkeys, sign out and delete
  * account (required in-app by the App Store; Play expects it too).
+ *
+ * The screen scrolls itself: give it bounded height, not a vertically scrolling parent.
  */
 @Composable
 public fun AccountScreen(
@@ -55,6 +57,8 @@ public fun AccountScreen(
         client.currentUser?.let { Text(strings.signedInAs(it.email), style = MaterialTheme.typography.bodyMedium) }
 
         Text(strings.signInMethods, style = MaterialTheme.typography.titleMedium)
+        // Email codes always work and have no account row: listed so the user sees a way back in.
+        ItemRow(label = strings.emailCodeMethod, action = null, enabled = false, tag = "authkit.account.email") {}
         state.accounts.forEach { account ->
             ItemRow(
                 label = strings.providerName(account.providerId),

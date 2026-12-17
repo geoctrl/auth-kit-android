@@ -51,7 +51,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.browser)
     api(libs.androidx.credentials)
-    implementation(libs.androidx.credentials.play)
+    api(libs.androidx.credentials.play)
     implementation(libs.googleid)
 
     testImplementation(libs.junit)

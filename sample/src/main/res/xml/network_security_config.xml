@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A test harness: plain http is allowed so it can reach a dev stack (10.0.2.2, a LAN IP,
+     or localhost through adb reverse). Real apps keep cleartext off. -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration" />
+</network-security-config>

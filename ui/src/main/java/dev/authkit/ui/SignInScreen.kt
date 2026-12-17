@@ -46,6 +46,9 @@ import kotlinx.coroutines.launch
  *
  * Signing in updates [AuthClient.state]; watch that to leave the screen. For redirect sign-in,
  * route the app link to [AuthClient.completeRedirectSignIn] (and errors to [SignInModel.showError]).
+ *
+ * The screen scrolls itself: give it bounded height (fill the screen, or `Modifier.weight(1f)`),
+ * not a vertically scrolling parent.
  */
 @Composable
 public fun SignInScreen(

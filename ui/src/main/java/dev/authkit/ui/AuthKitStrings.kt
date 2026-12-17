@@ -22,6 +22,7 @@ public data class AuthKitStrings(
     val accountTitle: String = "Account",
     val signedInAs: (String) -> String = { "Signed in as $it" },
     val signInMethods: String = "Sign-in methods",
+    val emailCodeMethod: String = "Email code",
     val passkeys: String = "Passkeys",
     val addPasskey: String = "Add a passkey",
     val unnamedPasskey: String = "Passkey",

@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "auth-kit-android"
-include(":core", ":ui")
+include(":core", ":ui", ":sample")
