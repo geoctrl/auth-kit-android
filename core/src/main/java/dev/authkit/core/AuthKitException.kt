@@ -1,0 +1,52 @@
+package dev.authkit.core
+
+/** Every failure the client reports. */
+public sealed class AuthKitException(message: String, cause: Throwable? = null) : Exception(message, cause) {
+    /** The server answered with an error: Better Auth's `{code, message}` and the HTTP status. */
+    public class Server(
+        public val status: Int,
+        public val code: String?,
+        /** The server's own message, e.g. the backend's text for a refused sign-up. */
+        public val serverMessage: String
+    ) : AuthKitException("$status ${code ?: ""}: $serverMessage".trim())
+
+    /** No answer: offline, DNS, TLS, timeout. */
+    public class Network(cause: Throwable) : AuthKitException(cause.message ?: "Network error", cause)
+
+    /** The user closed the system sheet. Usually not worth showing. */
+    public class Cancelled : AuthKitException("Cancelled")
+
+    /** Credential Manager found nothing to offer (no Google account, no passkey). */
+    public class NoCredential(message: String = "No credential available") : AuthKitException(message)
+
+    /** The call needs a session and there is none. */
+    public class NotSignedIn : AuthKitException("Not signed in")
+
+    /** Something we didn't expect: a malformed response, a missing token, an unsupported device. */
+    public class Unexpected(message: String, cause: Throwable? = null) : AuthKitException(message, cause)
+
+    public companion object {
+        /** Better Auth codes worth branching on. */
+        public const val SIGN_UP_NOT_ALLOWED: String = "SIGN_UP_NOT_ALLOWED"
+        public const val INVALID_OTP: String = "INVALID_OTP"
+        public const val OTP_EXPIRED: String = "OTP_EXPIRED"
+        public const val TOO_MANY_ATTEMPTS: String = "TOO_MANY_ATTEMPTS"
+        public const val SESSION_EXPIRED: String = "SESSION_EXPIRED"
+        public const val SESSION_NOT_FRESH: String = "SESSION_NOT_FRESH"
+    }
+}
+
+/** True for a server error with this Better Auth code. */
+public fun Throwable.hasAuthCode(code: String): Boolean = this is AuthKitException.Server && this.code == code
+
+/**
+ * True when the server wants a recent sign-in before a sensitive change (unlink, delete account):
+ * Better Auth's `SESSION_NOT_FRESH` / `SESSION_EXPIRED`, or a bare 403. Ask the user to sign in
+ * again, then retry.
+ */
+public fun Throwable.needsFreshSignIn(): Boolean = this is AuthKitException.Server &&
+    (
+        code == AuthKitException.SESSION_NOT_FRESH ||
+            code == AuthKitException.SESSION_EXPIRED ||
+            (status == 403 && code == null)
+        )
