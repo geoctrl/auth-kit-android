@@ -83,6 +83,19 @@ class ScreensTest {
         assertTrue(server.requestCount >= 4)
     }
 
+    @Test fun accountScreenOffersToConnectUnlinkedRedirectProviders() {
+        server.enqueue(ok("""{"token":"s","user":$user}"""))
+        runBlocking { client.verifyEmailCode("a@b.com", "123456") }
+        server.enqueue(ok("""[{"id":"a1","providerId":"google","accountId":"g","userId":"u1","scopes":[]}]"""))
+        server.enqueue(ok("[]"))
+        compose.setContent { MaterialTheme { AccountScreen(client, linkProviders = listOf("apple", "google")) } }
+        compose.waitUntil(TIMEOUT) {
+            compose.onAllNodes(hasTag("authkit.account.google")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Connect Apple").assertExists()
+        assertTrue(compose.onAllNodes(hasTag("authkit.connect.google")).fetchSemanticsNodes().isEmpty())
+    }
+
     private fun hasTag(tag: String) = androidx.compose.ui.test.hasTestTag(tag)
 
     private companion object {

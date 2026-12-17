@@ -17,6 +17,9 @@ internal fun AuthKitStrings.messageFor(error: Throwable): String? = when (error)
         error.code == AuthKitException.INVALID_OTP -> errorInvalidCode
         error.code == AuthKitException.OTP_EXPIRED -> errorCodeExpired
         error.code == AuthKitException.TOO_MANY_ATTEMPTS -> errorTooManyAttempts
+        error.code == AuthKitException.LINK_EMAIL_UNVERIFIED -> errorLinkEmailUnverified
+        error.code == AuthKitException.LINK_ALREADY_LINKED_ELSEWHERE -> errorLinkedElsewhere
+        error.code == AuthKitException.LINK_CODE_INVALID -> errorLinkExpired
         error.status == HTTP_TOO_MANY_REQUESTS -> errorRateLimited
         error.needsFreshSignIn() -> errorSignInAgain
         else -> errorGeneric

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 
@@ -118,6 +119,7 @@ public class AuthClient(
      */
     public fun startRedirectSignIn(provider: String): HttpUrl {
         val redirect = config.redirectUri ?: throw AuthKitException.Unexpected("AuthKitConfig.redirectUri is not set")
+        store.remove(KEY_LINK)
         store.put(KEY_REDIRECT, "$provider|${clockMillis()}")
         return config.kit("native/start").newBuilder()
             .addQueryParameter("provider", provider)
@@ -138,17 +140,67 @@ public class AuthClient(
      */
     public suspend fun completeRedirectSignIn(url: String): User {
         if (!isRedirect(url)) throw AuthKitException.Unexpected("Not this app's redirect URI")
-        val pending = store.get(KEY_REDIRECT)
+        val pending = startedRecently(KEY_REDIRECT)
         store.remove(KEY_REDIRECT)
-        val startedAt = pending?.substringAfter('|')?.toLongOrNull()
-        if (startedAt == null || clockMillis() - startedAt > REDIRECT_MAX_AGE_MS) {
-            throw AuthKitException.Unexpected("No redirect sign-in pending")
-        }
+        if (!pending) throw AuthKitException.Unexpected("No redirect sign-in pending")
         val params = query(url)
         params["error"]?.let { throw AuthKitException.Server(HTTP_BAD_REQUEST, it, params["message"] ?: it) }
         val token = params["token"]?.takeIf { it.isNotBlank() }
             ?: throw AuthKitException.Unexpected("Redirect has no token")
         return completeSignIn(http.post(config.api("one-time-token/verify"), encode(TokenBody(token))))
+    }
+
+    /**
+     * Which browser flow the next app link to [AuthKitConfig.redirectUri] belongs to, or null if
+     * none started in the last 10 minutes. Route the link to [completeRedirectSignIn] or
+     * [completeRedirectLink] accordingly.
+     */
+    public fun pendingRedirect(): RedirectKind? = when {
+        startedRecently(KEY_LINK) -> RedirectKind.Link
+        startedRecently(KEY_REDIRECT) -> RedirectKind.SignIn
+        else -> null
+    }
+
+    // Linking a redirect-only provider (Apple on Android) to the signed-in user
+
+    /**
+     * Asks the server for a one-time link URL (`/api/auth-kit/native/link-intent`, server 0.1.2+)
+     * and marks a link as pending. Open the URL in a Custom Tab; the app link it ends at goes to
+     * [completeRedirectLink]. The URL carries a single-use 3-minute code, never the session token.
+     */
+    public suspend fun startRedirectLink(provider: String): HttpUrl {
+        val redirect = config.redirectUri ?: throw AuthKitException.Unexpected("AuthKitConfig.redirectUri is not set")
+        val result = http.post(
+            config.kit("native/link-intent"),
+            encode(LinkIntentBody(provider, redirect)),
+            bearer = requireToken()
+        )
+        val url = decode<LinkIntentResponse>(result.body).url.toHttpUrlOrNull()
+            ?: throw AuthKitException.Unexpected("Link intent returned no URL")
+        // Only ever open a page on our own auth server.
+        if (url.host != config.authUrl.host || url.scheme != config.authUrl.scheme) {
+            throw AuthKitException.Unexpected("Link URL is not on the auth server")
+        }
+        store.remove(KEY_REDIRECT)
+        store.put(KEY_LINK, "$provider|${clockMillis()}")
+        return url
+    }
+
+    /**
+     * Finishes a link from the app link (`<redirectUri>?result=linked` or `?error=<code>`) and
+     * returns the linked accounts, fetched fresh: `result=linked` is unsigned, so it's only a hint.
+     * Errors throw [AuthKitException.Server] with the code, e.g. `unable_to_link_account` (the
+     * provider's email isn't verified) or `account_already_linked_to_different_user`.
+     */
+    public suspend fun completeRedirectLink(url: String): List<LinkedAccount> {
+        if (!isRedirect(url)) throw AuthKitException.Unexpected("Not this app's redirect URI")
+        val pending = startedRecently(KEY_LINK)
+        store.remove(KEY_LINK)
+        if (!pending) throw AuthKitException.Unexpected("No link pending")
+        val params = query(url)
+        params["error"]?.let { throw AuthKitException.Server(HTTP_BAD_REQUEST, it, params["message"] ?: it) }
+        if (params["result"] != "linked") throw AuthKitException.Unexpected("Link redirect has no result")
+        return listAccounts()
     }
 
     // Passkeys
@@ -278,6 +330,11 @@ public class AuthClient(
         return user
     }
 
+    private fun startedRecently(key: String): Boolean {
+        val startedAt = store.get(key)?.substringAfter('|')?.toLongOrNull() ?: return false
+        return clockMillis() - startedAt <= REDIRECT_MAX_AGE_MS
+    }
+
     private fun requireToken(): String = readStored()?.token ?: throw AuthKitException.NotSignedIn()
 
     @Synchronized
@@ -326,6 +383,7 @@ public class AuthClient(
     private companion object {
         const val KEY_SESSION = "session"
         const val KEY_REDIRECT = "redirect"
+        const val KEY_LINK = "link"
         const val REDIRECT_MAX_AGE_MS = 10 * 60 * 1000L
         const val HTTP_UNAUTHORIZED = 401
         const val HTTP_BAD_REQUEST = 400

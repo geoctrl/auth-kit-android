@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.authkit.core.AuthClient
 import dev.authkit.core.passkey.CredentialManagerPasskeys
+import dev.authkit.core.redirect.CustomTabs
 import kotlinx.coroutines.launch
 
 /**
@@ -32,6 +33,8 @@ import kotlinx.coroutines.launch
  * account (required in-app by the App Store; Play expects it too).
  *
  * The screen scrolls itself: give it bounded height, not a vertically scrolling parent.
+ * For [linkProviders], route the app link back to [AccountModel.completeLink] on the same [model]
+ * (when `client.pendingRedirect()` is `RedirectKind.Link`).
  */
 @Composable
 public fun AccountScreen(
@@ -39,6 +42,8 @@ public fun AccountScreen(
     modifier: Modifier = Modifier,
     strings: AuthKitStrings = AuthKitStrings.Default,
     showPasskeys: Boolean = true,
+    /** Redirect providers the user can connect, e.g. `listOf("apple")`. Needs `AuthKitConfig.redirectUri`. */
+    linkProviders: List<String> = emptyList(),
     model: AccountModel = remember(client, strings) { AccountModel(client, strings) }
 ) {
     val state by model.state.collectAsStateWithLifecycle()
@@ -66,6 +71,14 @@ public fun AccountScreen(
                 enabled = !state.busy,
                 tag = "authkit.account.${account.providerId}"
             ) { scope.launch { model.unlink(account) } }
+        }
+
+        model.connectable(linkProviders).forEach { provider ->
+            OutlinedButton(
+                onClick = { scope.launch { model.startLink(provider)?.let { CustomTabs.open(context, it) } } },
+                enabled = !state.busy,
+                modifier = Modifier.fillMaxWidth().testTag("authkit.connect.$provider")
+            ) { Text(strings.connectProvider(strings.providerName(provider))) }
         }
 
         if (showPasskeys) {

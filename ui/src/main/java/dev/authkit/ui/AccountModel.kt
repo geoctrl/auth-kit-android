@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import okhttp3.HttpUrl
 
 public data class AccountUiState(
     val accounts: List<LinkedAccount> = emptyList(),
@@ -51,6 +52,26 @@ public class AccountModel(
 
     public suspend fun unlink(account: LinkedAccount) {
         action { client.unlinkAccount(account.id) }?.let { load() }
+    }
+
+    /** Providers from [providers] not linked yet: the "Connect …" buttons. */
+    public fun connectable(providers: List<String>): List<String> =
+        providers.filter { p -> state.value.accounts.none { it.providerId == p } }
+
+    /**
+     * Starts linking a redirect provider (Apple on Android). Returns the URL to open in a Custom
+     * Tab, or null after showing the error. The app link back goes to [completeLink].
+     */
+    public suspend fun startLink(provider: String): HttpUrl? = action { client.startRedirectLink(provider) }
+
+    /** Finishes a link from the app link (route it here when `client.pendingRedirect()` is `Link`). */
+    public suspend fun completeLink(url: String) {
+        val before = state.value.accounts.map { it.providerId }.toSet()
+        val accounts = action { client.completeRedirectLink(url) } ?: return
+        val added = accounts.map { it.providerId }.firstOrNull { it !in before }
+        mutable.update {
+            it.copy(accounts = accounts, notice = added?.let { p -> strings.linked(strings.providerName(p)) })
+        }
     }
 
     public suspend fun addPasskey(authenticator: PasskeyAuthenticator, name: String? = null) {

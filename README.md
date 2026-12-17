@@ -6,7 +6,7 @@ Kotlin library for Android apps that sign in through an [auth-kit server](../ser
 - **`ui`** (optional): Compose sign-in and account screens. Strings come from your app; colors and type from your `MaterialTheme`.
 - **`sample`**: the passkey spike harness. Not published.
 
-**Supported server versions:** `>=0.1.0 <0.2.0` (`AuthKitConfig.SUPPORTED_SERVER`). Tests run against `auth-kit-server:0.1.1`.
+**Supported server versions:** `>=0.1.0 <0.2.0` (`AuthKitConfig.SUPPORTED_SERVER`); linking a redirect provider needs `>=0.1.2`. Tests run against `auth-kit-server:0.1.2`.
 **Requires:** minSdk 28, Java 17. Group `dev.authkit` is a placeholder until the GitHub owner is chosen.
 
 ## Add the dependency
@@ -30,8 +30,8 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("dev.authkit:core:0.1.0")
-    implementation("dev.authkit:ui:0.1.0") // optional
+    implementation("dev.authkit:core:0.1.1")
+    implementation("dev.authkit:ui:0.1.1") // optional
 }
 ```
 
@@ -85,11 +85,20 @@ auth.signInWithPasskey(CredentialManagerPasskeys(activity))
 
 // Redirect sign-in (Apple on Android)
 CustomTabs.open(activity, auth.startRedirectSignIn("apple"))
-// …in the activity that receives the app link:
-if (auth.isRedirect(url)) auth.completeRedirectSignIn(url)
 
-// Linked sign-ins, sign out, delete
+// Linked sign-ins
 auth.listAccounts(); auth.linkWithIdToken("google", token, nonce); auth.unlinkAccount(account.id)
+// Link a redirect-only provider (Apple on Android; server 0.1.2+)
+CustomTabs.open(activity, auth.startRedirectLink("apple"))
+
+// One redirect URI serves both browser flows; route the app link by what's pending:
+when (auth.pendingRedirect()) {
+    RedirectKind.SignIn -> auth.completeRedirectSignIn(url)
+    RedirectKind.Link -> auth.completeRedirectLink(url)   // fresh list-accounts; errors carry the code
+    null -> {}                                           // not ours, or expired
+}
+
+// Sign out, delete
 auth.signOut()
 auth.deleteAccount()                       // Deleted, or ConfirmationEmailSent if the server emails a link
 ```
@@ -115,11 +124,13 @@ MyAppTheme {
             options = SignInOptions(google = true, passkeys = true, redirectProviders = listOf("apple")),
             strings = MyStrings, // an AuthKitStrings held in a val; default AuthKitStrings.Default
         )
-        is AuthState.SignedIn -> AccountScreen(auth, strings = MyStrings)
+        is AuthState.SignedIn -> AccountScreen(auth, strings = MyStrings, linkProviders = listOf("apple"), model = accountModel)
         AuthState.Unknown -> Splash()
     }
 }
 ```
+
+With `linkProviders`, the account screen shows "Connect Apple" for providers not linked yet. Hold the `AccountModel` yourself (`remember(auth) { AccountModel(auth, MyStrings) }`) and send the app link to `accountModel.completeLink(url)` when `auth.pendingRedirect()` is `Link`. It refreshes the list and shows the result.
 
 The screens scroll themselves. Give them bounded height, not a vertically scrolling parent. Pass a **stable** `AuthKitStrings` (a `val`, not built during composition), or the screens reset their state. For your own layout, `SignInModel` and `AccountModel` hold the screen logic without any Compose.
 
@@ -135,11 +146,11 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./gradlew build                       # compile, unit tests, Android lint, ktlint
 ~/Library/Android/sdk/emulator/emulator -avd fp_pixel &
 ./gradlew connectedDebugAndroidTest   # Keystore and Compose tests on the emulator
-scripts/dev-stack.sh up               # server dev stack on ports 3140/3240/5438, image auth-kit-server:0.1.1
+scripts/dev-stack.sh up               # server dev stack on ports 3140/3240/5438, image auth-kit-server:0.1.2
 scripts/dev-stack.sh test             # integration tests: JVM (localhost) and emulator (10.0.2.2)
 scripts/dev-stack.sh down
 ```
 
-The integration tests are skipped unless `AUTHKIT_AUTH_URL`/`AUTHKIT_BACKEND_URL` are set (JVM) or the `authkitAuthUrl`/`authkitBackendUrl` instrumentation arguments are given (emulator). See `.env.example`. They sign in with an email code read from the server's fake backend, mint a JWT, and run passkey registration and sign-in with a software authenticator using an `android:apk-key-hash:` origin. They also check the sign-up gate and delete the account.
+The integration tests are skipped unless `AUTHKIT_AUTH_URL`/`AUTHKIT_BACKEND_URL` are set (JVM) or the `authkitAuthUrl`/`authkitBackendUrl` instrumentation arguments are given (emulator). See `.env.example`. They sign in with an email code read from the server's fake backend, mint a JWT, and run passkey registration and sign-in with a software authenticator using an `android:apk-key-hash:` origin. They also check the sign-up gate and delete the account. The link test checks link-intent validation (`PROVIDER_NOT_FOUND`, `INVALID_REDIRECT`), that the link URL carries no session token and sets no session cookie, and that a reused link ends in `invalid_link_code`. `dev-stack.sh` turns Google on with placeholder IDs for this; the test stops at the redirect to Google.
 
 `./gradlew publishToMavenLocal` builds the `core` and `ui` AARs locally.

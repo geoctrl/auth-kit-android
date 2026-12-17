@@ -34,7 +34,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.authkit.core.AuthClient
 import dev.authkit.core.AuthKitConfig
 import dev.authkit.core.AuthState
+import dev.authkit.core.RedirectKind
 import dev.authkit.core.storage.KeystoreSessionStore
+import dev.authkit.ui.AccountModel
 import dev.authkit.ui.AccountScreen
 import dev.authkit.ui.SignInModel
 import dev.authkit.ui.SignInOptions
@@ -82,6 +84,7 @@ private fun Harness(redirects: MutableStateFlow<String?>) {
     var settings by remember { mutableStateOf(SampleSettings.load(context)) }
     val client = remember(settings) { clientFor(context, settings) }
     val signIn = remember(client) { SignInModel(client) }
+    val account = remember(client) { AccountModel(client) }
     val state by client.state.collectAsStateWithLifecycle()
     val redirect by redirects.collectAsStateWithLifecycle()
 
@@ -89,8 +92,12 @@ private fun Harness(redirects: MutableStateFlow<String?>) {
     LaunchedEffect(client, redirect) {
         val url = redirect ?: return@LaunchedEffect
         redirects.value = null
-        if (client.isRedirect(url)) {
-            runCatching { client.completeRedirectSignIn(url) }.onFailure(signIn::showError)
+        if (!client.isRedirect(url)) return@LaunchedEffect
+        // One redirect URI serves both browser flows; the client knows which one is pending.
+        when (client.pendingRedirect()) {
+            RedirectKind.SignIn -> runCatching { client.completeRedirectSignIn(url) }.onFailure(signIn::showError)
+            RedirectKind.Link -> account.completeLink(url)
+            null -> Unit
         }
     }
 
@@ -114,7 +121,12 @@ private fun Harness(redirects: MutableStateFlow<String?>) {
             )
             is AuthState.SignedIn -> {
                 JwtCard(client)
-                AccountScreen(client, modifier = Modifier.weight(1f))
+                AccountScreen(
+                    client,
+                    modifier = Modifier.weight(1f),
+                    linkProviders = listOf("apple"),
+                    model = account
+                )
             }
         }
     }

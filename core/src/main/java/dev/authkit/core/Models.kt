@@ -45,6 +45,12 @@ public data class Passkey(
     val createdAt: String? = null
 )
 
+/** The browser flow an app link to the redirect URI finishes. See [AuthClient.pendingRedirect]. */
+public enum class RedirectKind {
+    SignIn,
+    Link
+}
+
 public enum class DeleteAccountResult {
     /** The account is gone and the client is signed out. */
     Deleted,
@@ -97,3 +103,9 @@ internal data class UnlinkBody(@SerialName("accountId") val accountId: String)
 
 @Serializable
 internal data class IdBody(val id: String)
+
+@Serializable
+internal data class LinkIntentBody(val provider: String, val redirect: String)
+
+@Serializable
+internal data class LinkIntentResponse(val url: String, val expiresIn: Int? = null)

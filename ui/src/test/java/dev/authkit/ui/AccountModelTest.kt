@@ -108,4 +108,51 @@ class AccountModelTest {
         assertEquals(AuthState.SignedOut, client.state.value)
         drain()
     }
+
+    @Test fun `connect buttons only for providers not linked yet`() = runTest {
+        signIn()
+        server.enqueue(ok("[$google]"))
+        server.enqueue(ok("[]"))
+        model.load()
+        assertEquals(listOf("apple"), model.connectable(listOf("apple", "google")))
+    }
+
+    @Test fun `link round trip shows the new provider`() = runTest {
+        val linking = AccountModel(redirectClient)
+        server.enqueue(ok("""{"token":"s","user":$USER}"""))
+        redirectClient.verifyEmailCode("a@b.com", "123456")
+        server.enqueue(ok("""{"url":"${server.url("/api/auth-kit/native/link?code=c")}","expiresIn":180}"""))
+        val url = linking.startLink("apple")
+        assertEquals("/api/auth-kit/native/link", url?.encodedPath)
+
+        server.enqueue(ok("""[{"id":"a2","providerId":"apple","accountId":"x","userId":"u1","scopes":[]}]"""))
+        linking.completeLink("authkit-dev://auth/callback?result=linked")
+        assertEquals(listOf("apple"), linking.state.value.accounts.map { it.providerId })
+        assertEquals("Apple is connected.", linking.state.value.notice)
+    }
+
+    @Test fun `link errors map to the app's strings`() = runTest {
+        val linking = AccountModel(redirectClient)
+        server.enqueue(ok("""{"token":"s","user":$USER}"""))
+        redirectClient.verifyEmailCode("a@b.com", "123456")
+        val cases = mapOf(
+            "unable_to_link_account" to AuthKitStrings.Default.errorLinkEmailUnverified,
+            "account_already_linked_to_different_user" to AuthKitStrings.Default.errorLinkedElsewhere,
+            "invalid_link_code" to AuthKitStrings.Default.errorLinkExpired,
+            "session_expired" to AuthKitStrings.Default.errorSignInAgain
+        )
+        for ((code, message) in cases) {
+            server.enqueue(ok("""{"url":"${server.url("/api/auth-kit/native/link?code=c")}"}"""))
+            linking.startLink("apple")
+            linking.completeLink("authkit-dev://auth/callback?error=$code")
+            assertEquals(code, message, linking.state.value.error)
+        }
+    }
+
+    private val redirectClient by lazy {
+        AuthClient(
+            AuthKitConfig(server.url("/").toString(), redirectUri = "authkit-dev://auth/callback"),
+            InMemorySessionStore()
+        )
+    }
 }

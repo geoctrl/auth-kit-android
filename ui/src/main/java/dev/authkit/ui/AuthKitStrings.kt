@@ -23,6 +23,8 @@ public data class AuthKitStrings(
     val signedInAs: (String) -> String = { "Signed in as $it" },
     val signInMethods: String = "Sign-in methods",
     val emailCodeMethod: String = "Email code",
+    val connectProvider: (String) -> String = { "Connect $it" },
+    val linked: (String) -> String = { "$it is connected." },
     val passkeys: String = "Passkeys",
     val addPasskey: String = "Add a passkey",
     val unnamedPasskey: String = "Passkey",
@@ -51,6 +53,9 @@ public data class AuthKitStrings(
     val errorNoCredential: String = "Nothing to sign in with on this device.",
     val errorSignInAgain: String = "For your security, sign out and sign in again, then retry.",
     val errorRateLimited: String = "Too many tries. Wait a minute and try again.",
+    val errorLinkEmailUnverified: String = "That account's email isn't verified, so it can't be connected.",
+    val errorLinkedElsewhere: String = "That account is already connected to a different user.",
+    val errorLinkExpired: String = "That took too long. Try connecting again.",
     val errorGeneric: String = "Something went wrong. Try again."
 ) {
     public companion object {

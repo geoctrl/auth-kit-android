@@ -44,6 +44,8 @@ class DevStackIntegrationTest {
         val version = Json.parseToJsonElement(health).jsonObject["version"]!!.jsonPrimitive.content
         // AuthKitConfig.SUPPORTED_SERVER is ">=0.1.0 <0.2.0".
         assertTrue(version, version.startsWith("0.1."))
+        // Native linking needs 0.1.2+.
+        assertTrue(version, (version.substringAfterLast('.').toIntOrNull() ?: 0) >= 2)
     }
 
     @Test fun emailCodeSignInTokenAccountsAndDelete() = runBlocking {
@@ -94,6 +96,49 @@ class DevStackIntegrationTest {
         val stranger = AuthClient(AuthKitConfig(authUrl), InMemorySessionStore())
         val refused = runCatching { stranger.signInWithPasskey(SoftwarePasskey("android:apk-key-hash:not-ours")) }
         assertTrue("${refused.exceptionOrNull()}", refused.exceptionOrNull() is AuthKitException.Server)
+
+        client.deleteAccount()
+        Unit
+    }
+
+    @Test fun redirectLinkIntentValidatesAndItsUrlCarriesNoCredentials() = runBlocking {
+        assumeTrue(authUrl != null && backendUrl != null)
+        val redirect = "authkit-dev://auth/callback" // in the dev stack's NATIVE_REDIRECT_URLS
+        val store = InMemorySessionStore()
+        val client = AuthClient(AuthKitConfig(authUrl!!, redirectUri = redirect), store)
+        val email = "link-${UUID.randomUUID()}@example.com"
+        client.sendEmailCode(email)
+        client.verifyEmailCode(email, latestCode(email))
+
+        // Unknown provider.
+        val unknown = runCatching { client.startRedirectLink("github") }.exceptionOrNull()
+        assertEquals("$unknown", "PROVIDER_NOT_FOUND", (unknown as AuthKitException.Server).code)
+
+        // A redirect the server doesn't allow (same session, another config).
+        val evil = AuthClient(AuthKitConfig(authUrl, redirectUri = "https://evil.example/cb"), store)
+        val badRedirect = runCatching { evil.startRedirectLink("google") }.exceptionOrNull()
+        assertEquals("$badRedirect", "INVALID_REDIRECT", (badRedirect as AuthKitException.Server).code)
+
+        // The link URL: on the auth server, no session token anywhere.
+        val url = client.startRedirectLink("google")
+        assertEquals(RedirectKind.Link, client.pendingRedirect())
+        assertEquals("/api/auth-kit/native/link", url.encodedPath)
+        val sessionToken = Json.parseToJsonElement(store.get("session")!!).jsonObject["token"]!!.jsonPrimitive.content
+        assertTrue(url.toString().contains(sessionToken.substringBefore('.')).not())
+
+        // Opened like a browser would (no cookies, no bearer): off to Google, no session cookie.
+        val browser = OkHttpClient.Builder().followRedirects(false).build()
+        browser.newCall(Request.Builder().url(url).build()).execute().use {
+            assertEquals(302, it.code)
+            assertTrue(it.header("Location")!!.startsWith("https://accounts.google.com/"))
+            assertTrue(it.headers("Set-Cookie").none { c -> c.contains("session_token") })
+        }
+        // Single use: the second open ends at the app link with invalid_link_code, which the
+        // client reports as that error.
+        val location = browser.newCall(Request.Builder().url(url).build()).execute().use { it.header("Location")!! }
+        assertTrue(location, location.startsWith(redirect))
+        val error = runCatching { client.completeRedirectLink(location) }.exceptionOrNull()
+        assertEquals("$error", AuthKitException.LINK_CODE_INVALID, (error as AuthKitException.Server).code)
 
         client.deleteAccount()
         Unit

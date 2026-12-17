@@ -33,6 +33,12 @@ public sealed class AuthKitException(message: String, cause: Throwable? = null) 
         public const val TOO_MANY_ATTEMPTS: String = "TOO_MANY_ATTEMPTS"
         public const val SESSION_EXPIRED: String = "SESSION_EXPIRED"
         public const val SESSION_NOT_FRESH: String = "SESSION_NOT_FRESH"
+
+        /** Errors a redirect link can end with (`<redirectUri>?error=<code>`). */
+        public const val LINK_EMAIL_UNVERIFIED: String = "unable_to_link_account"
+        public const val LINK_ALREADY_LINKED_ELSEWHERE: String = "account_already_linked_to_different_user"
+        public const val LINK_CODE_INVALID: String = "invalid_link_code"
+        public const val LINK_SESSION_EXPIRED: String = "session_expired"
     }
 }
 
@@ -48,5 +54,6 @@ public fun Throwable.needsFreshSignIn(): Boolean = this is AuthKitException.Serv
     (
         code == AuthKitException.SESSION_NOT_FRESH ||
             code == AuthKitException.SESSION_EXPIRED ||
+            code == AuthKitException.LINK_SESSION_EXPIRED ||
             (status == 403 && code == null)
         )
