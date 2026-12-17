@@ -1,0 +1,10 @@
+# Overrides for the server's compose.yaml so a real Android phone can do passkeys with rpID
+# fullplate.app. The phone reaches the stack over USB (adb reverse), so it calls
+# http://localhost:3140, which is BETTER_AUTH_URL: no origin override needed.
+# Run through scripts/passkey-spike.sh, which fills ANDROID_APK_KEY_HASH.
+services:
+  auth:
+    environment:
+      PASSKEY_RP_ID: fullplate.app
+      PASSKEY_RP_NAME: Full Plate (spike)
+      PASSKEY_ORIGINS: ${ANDROID_APK_KEY_HASH:?run scripts/passkey-spike.sh, which sets it}

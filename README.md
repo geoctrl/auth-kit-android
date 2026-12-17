@@ -1,3 +1,145 @@
 # auth-kit Android client
 
-Kotlin library for apps that sign in through an auth-kit server (Better Auth). Work in progress.
+Kotlin library for Android apps that sign in through an [auth-kit server](../server) (Better Auth).
+
+- **`core`**: the API client. Email codes, Google (Credential Manager), passkeys (Credential Manager), redirect sign-in (Apple and others, via Custom Tab + one-time token), linked sign-ins, sign out, delete account. The session token is AES-GCM encrypted with an Android Keystore key. Session state is a `StateFlow`. JWTs for your backend are cached and refreshed, and an OkHttp interceptor attaches them.
+- **`ui`** (optional): Compose sign-in and account screens. Strings come from your app; colors and type from your `MaterialTheme`.
+- **`sample`**: the passkey spike harness. Not published.
+
+**Supported server versions:** `>=0.1.0 <0.2.0` (`AuthKitConfig.SUPPORTED_SERVER`). Tests run against `auth-kit-server:0.1.1`.
+**Requires:** minSdk 28, Java 17. Group `dev.authkit` is a placeholder until the GitHub owner is chosen.
+
+## Add the dependency
+
+From GitHub Packages, once published:
+
+```kotlin
+// settings.gradle.kts
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://maven.pkg.github.com/<owner>/auth-kit-android-client") {
+            credentials {
+                username = providers.gradleProperty("gpr.user").orNull
+                password = providers.gradleProperty("gpr.key").orNull
+            }
+        }
+    }
+}
+
+// app/build.gradle.kts
+dependencies {
+    implementation("dev.authkit:core:0.1.0")
+    implementation("dev.authkit:ui:0.1.0") // optional
+}
+```
+
+While changing an app and this library together, use a composite build instead: in the app's `settings.gradle.kts`, add `includeBuild("../auth-kit/android-client")`. Gradle then substitutes `dev.authkit:core` and `dev.authkit:ui` with the local modules.
+
+## Configure
+
+```kotlin
+val auth = AuthClient(
+    AuthKitConfig(
+        authUrl = "https://auth.fullplate.app",
+        redirectUri = "https://fullplate.app/auth/callback", // for redirect sign-in; in the server's NATIVE_REDIRECT_URLS
+        googleServerClientId = "<web client id>.apps.googleusercontent.com", // first of GOOGLE_CLIENT_IDS
+    ),
+    KeystoreSessionStore(applicationContext),
+)
+```
+
+Make one `AuthClient` per app and keep it in your DI container or `Application`. Call `auth.restore()` once at launch.
+
+`AuthKitConfig(origin = …)`: the `Origin` sent on passkey verify calls. It defaults to `authUrl`'s origin. Set it when the app reaches the server under another name than its `BETTER_AUTH_URL` (the emulator's `10.0.2.2`, a proxy).
+
+### What the app supplies
+- **Passkeys:** `https://<rpID>/.well-known/assetlinks.json` lists your package with `delegate_permission/common.get_login_creds` and the SHA-256 fingerprints of every signing key (debug, upload/release, Play App Signing). Serve it on the rpID domain itself: status 200, `application/json`, **no redirect**. Android's check doesn't follow redirects. Each key's `android:apk-key-hash:` origin goes into the server's `PASSKEY_ORIGINS`. `./gradlew :sample:printApkKeyHash` prints both for a keystore, and `scripts/apk-key-hash.sh <fingerprint>` converts a Play Console fingerprint.
+- **Google:** an Android OAuth client in the same Google Cloud project as the web client (package + SHA-1 of each signing key). Pass the **web** client ID as `googleServerClientId`.
+- **Redirect sign-in:** an intent filter for `redirectUri`, preferably a verified https app link (same `assetlinks.json`, `handle_all_urls`). Route it to `auth.completeRedirectSignIn(url)`.
+
+## Use core alone
+
+```kotlin
+// Session state
+auth.state.collect { state ->
+    when (state) {
+        AuthState.Unknown -> {}            // before restore()
+        AuthState.SignedOut -> showSignIn()
+        is AuthState.SignedIn -> showHome(state.user)
+    }
+}
+
+// Email code
+auth.sendEmailCode(email)
+auth.verifyEmailCode(email, code)          // throws AuthKitException.Server(code = "SIGN_UP_NOT_ALLOWED") when gated
+
+// Google
+val google = GoogleSignIn(webClientId).idToken(activity)
+auth.signInWithIdToken("google", google.idToken, google.nonce)
+
+// Passkeys
+auth.registerPasskey(CredentialManagerPasskeys(activity), name = "Pixel 9")
+auth.signInWithPasskey(CredentialManagerPasskeys(activity))
+
+// Redirect sign-in (Apple on Android)
+CustomTabs.open(activity, auth.startRedirectSignIn("apple"))
+// …in the activity that receives the app link:
+if (auth.isRedirect(url)) auth.completeRedirectSignIn(url)
+
+// Linked sign-ins, sign out, delete
+auth.listAccounts(); auth.linkWithIdToken("google", token, nonce); auth.unlinkAccount(account.id)
+auth.signOut()
+auth.deleteAccount()                       // Deleted, or ConfirmationEmailSent if the server emails a link
+```
+
+**Your backend:** add the interceptor to the OkHttp client that calls it. It sends `Authorization: Bearer <jwt>` and retries once on a 401 with a fresh JWT:
+
+```kotlin
+val api = OkHttpClient.Builder().addInterceptor(auth.backendInterceptor()).build()
+```
+
+Or call `auth.backendToken()` yourself. It's cached, refreshed when under 60 s remain, and concurrent calls share one request. Pass the JWT the backend rejected as `rejected` to force a new one.
+
+**Errors:** everything throws `AuthKitException`: `Server(status, code, serverMessage)`, `Network`, `Cancelled` (the user closed a sheet; show nothing), `NoCredential`, `NotSignedIn`, `Unexpected`. `error.needsFreshSignIn()` is true when unlinking or deleting needs a sign-in from the last day: sign the user in again, then retry.
+
+## Use with the UI
+
+```kotlin
+val state by auth.state.collectAsStateWithLifecycle()
+MyAppTheme {
+    when (state) {
+        AuthState.SignedOut -> SignInScreen(
+            auth,
+            options = SignInOptions(google = true, passkeys = true, redirectProviders = listOf("apple")),
+            strings = MyStrings, // an AuthKitStrings held in a val; default AuthKitStrings.Default
+        )
+        is AuthState.SignedIn -> AccountScreen(auth, strings = MyStrings)
+        AuthState.Unknown -> Splash()
+    }
+}
+```
+
+The screens scroll themselves. Give them bounded height, not a vertically scrolling parent. Pass a **stable** `AuthKitStrings` (a `val`, not built during composition), or the screens reset their state. For your own layout, `SignInModel` and `AccountModel` hold the screen logic without any Compose.
+
+## Passkey spike (real phone)
+
+`scripts/passkey-spike.sh up` starts the server's dev stack with rpID `fullplate.app` and this build's `android:apk-key-hash` origin. It also runs `adb reverse` so the phone reaches it at `http://localhost:3140`, then installs the sample as `app.fullplate.passkeyspike` and launches it. It prints the steps: sign in with an email code (`scripts/passkey-spike.sh code <email>` reads it), add a passkey, sign out, sign in with it, read the JWT claims. `fullplate.app/.well-known/assetlinks.json` must list the package with the debug key's fingerprint first. The sample shows both values on screen.
+
+## Develop
+
+```sh
+echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+./gradlew build                       # compile, unit tests, Android lint, ktlint
+~/Library/Android/sdk/emulator/emulator -avd fp_pixel &
+./gradlew connectedDebugAndroidTest   # Keystore and Compose tests on the emulator
+scripts/dev-stack.sh up               # server dev stack on ports 3140/3240/5438, image auth-kit-server:0.1.1
+scripts/dev-stack.sh test             # integration tests: JVM (localhost) and emulator (10.0.2.2)
+scripts/dev-stack.sh down
+```
+
+The integration tests are skipped unless `AUTHKIT_AUTH_URL`/`AUTHKIT_BACKEND_URL` are set (JVM) or the `authkitAuthUrl`/`authkitBackendUrl` instrumentation arguments are given (emulator). See `.env.example`. They sign in with an email code read from the server's fake backend, mint a JWT, and run passkey registration and sign-in with a software authenticator using an `android:apk-key-hash:` origin. They also check the sign-up gate and delete the account.
+
+`./gradlew publishToMavenLocal` builds the `core` and `ui` AARs locally.
