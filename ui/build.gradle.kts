@@ -63,6 +63,18 @@ publishing {
         register<MavenPublication>("release") {
             artifactId = "ui"
             afterEvaluate { from(components["release"]) }
+            pom {
+                name.set("auth-kit-android ui")
+                description.set("auth-kit Android client: optional Compose sign-in and account screens.")
+                url.set("https://github.com/geoctrl/auth-kit-android")
+                licenses {
+                    license {
+                        name.set("MIT")
+                        url.set("https://opensource.org/licenses/MIT")
+                    }
+                }
+                scm { url.set("https://github.com/geoctrl/auth-kit-android") }
+            }
         }
     }
 }

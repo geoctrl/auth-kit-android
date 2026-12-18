@@ -32,7 +32,7 @@ public class AuthKitConfig(
 ) {
     public val authUrl: HttpUrl = authUrl.trimEnd('/').toHttpUrl()
 
-    /** `scheme://host[:port]`, sent as `Origin` on passkey verify calls (contract.md, native client notes). */
+    /** `scheme://host[:port]`, sent as `Origin` on passkey verify calls (the server's docs/contract.md, native client notes). */
     public val origin: String = origin?.trimEnd('/') ?: run {
         val default = HttpUrl.defaultPort(this.authUrl.scheme)
         val port = if (this.authUrl.port == default) "" else ":${this.authUrl.port}"

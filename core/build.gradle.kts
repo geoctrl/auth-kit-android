@@ -70,6 +70,18 @@ publishing {
         register<MavenPublication>("release") {
             artifactId = "core"
             afterEvaluate { from(components["release"]) }
+            pom {
+                name.set("auth-kit-android core")
+                description.set("auth-kit Android client: API client, session storage, backend JWTs.")
+                url.set("https://github.com/geoctrl/auth-kit-android")
+                licenses {
+                    license {
+                        name.set("MIT")
+                        url.set("https://opensource.org/licenses/MIT")
+                    }
+                }
+                scm { url.set("https://github.com/geoctrl/auth-kit-android") }
+            }
         }
     }
 }

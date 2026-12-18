@@ -1,17 +1,17 @@
 # auth-kit Android client
 
-Kotlin library for Android apps that sign in through an [auth-kit server](../server) (Better Auth).
+Kotlin library for Android apps that sign in through an [auth-kit server](https://github.com/geoctrl/auth-kit-server) (Better Auth). The client contract is [docs/contract.md](https://github.com/geoctrl/auth-kit-server/blob/main/docs/contract.md) in the server repo.
 
 - **`core`**: the API client. Email and password (sign up, verify, reset, change), magic links, email codes, Google (Credential Manager), passkeys (Credential Manager), redirect sign-in (Apple and others, via Custom Tab + one-time token), linked sign-ins, sign out, delete account. The session token is AES-GCM encrypted with an Android Keystore key. Session state is a `StateFlow`. JWTs for your backend are cached and refreshed, and an OkHttp interceptor attaches them.
 - **`ui`** (optional): Compose sign-in, reset-password and account screens, showing the methods the server has on. Strings come from your app; colors and type from your `MaterialTheme`.
 - **`sample`**: the passkey spike harness. Not published.
 
-**Supported server versions:** `>=0.1.4 <0.2.0` (`AuthKitConfig.SUPPORTED_SERVER`). 0.1.4 added per-method switches (every method is off unless the server turns it on), `GET /api/auth-kit/config`, email and password, and magic links. Tests run against `auth-kit-server:0.1.4`.
-**Requires:** minSdk 28, Java 17. Group `dev.authkit` is a placeholder until the GitHub owner is chosen.
+**Supported server versions:** `>=0.1.4 <0.2.0` (`AuthKitConfig.SUPPORTED_SERVER`). 0.1.4 added per-method switches (every method is off unless the server turns it on), `GET /api/auth-kit/config`, email and password, and magic links. Tests run against `ghcr.io/geoctrl/auth-kit-server:0.1.4`.
+**Requires:** minSdk 28, Java 17.
 
 ## Add the dependency
 
-From GitHub Packages, once published:
+From [JitPack](https://jitpack.io/#geoctrl/auth-kit-android), built from this repo's git tags. No credentials needed:
 
 ```kotlin
 // settings.gradle.kts
@@ -19,23 +19,20 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://maven.pkg.github.com/<owner>/auth-kit-android-client") {
-            credentials {
-                username = providers.gradleProperty("gpr.user").orNull
-                password = providers.gradleProperty("gpr.key").orNull
-            }
-        }
+        maven("https://jitpack.io")
     }
 }
 
 // app/build.gradle.kts
 dependencies {
-    implementation("dev.authkit:core:0.2.0")
-    implementation("dev.authkit:ui:0.2.0") // optional
+    implementation("com.github.geoctrl.auth-kit-android:core:v0.2.0")
+    implementation("com.github.geoctrl.auth-kit-android:ui:v0.2.0") // optional
 }
 ```
 
-While changing an app and this library together, use a composite build instead: in the app's `settings.gradle.kts`, add `includeBuild("../auth-kit/android-client")`. Gradle then substitutes `dev.authkit:core` and `dev.authkit:ui` with the local modules.
+While changing an app and this library together, use a composite build instead: in the app's `settings.gradle.kts`, add `includeBuild("../auth-kit-android")` (your checkout of this repo). Gradle then substitutes `com.github.geoctrl.auth-kit-android:core` and `:ui` with the local modules.
+
+The Kotlin packages are `dev.authkit.core` and `dev.authkit.ui`.
 
 ## Configure
 
@@ -177,13 +174,19 @@ The screens scroll themselves. Give them bounded height, not a vertically scroll
 echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
 export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./gradlew build                       # compile, unit tests, Android lint, ktlint
-~/Library/Android/sdk/emulator/emulator -avd fp_pixel &
+~/Library/Android/sdk/emulator/emulator -avd <your AVD> &
 ./gradlew connectedDebugAndroidTest   # Keystore and Compose tests on the emulator
-scripts/dev-stack.sh up               # server dev stack on ports 3140/3240/5438, image auth-kit-server:0.1.4, every method on, email links at https://localhost/auth/*
+scripts/dev-stack.sh up               # server dev stack on ports 3140/3240/5438, image ghcr.io/geoctrl/auth-kit-server:0.1.4, every method on, email links at https://localhost/auth/*
 scripts/dev-stack.sh test             # integration tests: JVM (localhost) and emulator (10.0.2.2)
 scripts/dev-stack.sh down
 ```
 
 The integration tests are skipped unless `AUTHKIT_AUTH_URL`/`AUTHKIT_BACKEND_URL` are set (JVM) or the `authkitAuthUrl`/`authkitBackendUrl` instrumentation arguments are given (emulator). See `.env.example`. They sign in with an email code read from the server's fake backend, mint a JWT, and run passkey registration and sign-in with a software authenticator using an `android:apk-key-hash:` origin. They also check the sign-up gate and delete the account. The 0.1.4 tests read `/api/auth-kit/config`; run password sign-up, verification through `handle()`, `EMAIL_NOT_VERIFIED`, sign-in, change password (with the new token), and reset through `handle()` with a single-use token; and sign in through a magic link once. The link test checks link-intent validation (`PROVIDER_NOT_FOUND`, `INVALID_REDIRECT`), that the link URL carries no session token and sets no session cookie, that a reused link ends in `invalid_link_code`, and that the real `link-confirm` refuses a made-up ticket (`INVALID_TICKET`). `dev-stack.sh` turns Google on with placeholder IDs for this; the test stops at the redirect to Google.
 
-`./gradlew publishToMavenLocal` builds the `core` and `ui` AARs locally.
+`scripts/dev-stack.sh` uses the server's `compose.yaml` from a [geoctrl/auth-kit-server](https://github.com/geoctrl/auth-kit-server) checkout next to this one (`../server`, or set `SERVER_REPO`).
+
+`./gradlew publishToMavenLocal` builds the `core` and `ui` AARs locally; JitPack runs the same task (`jitpack.yml`).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

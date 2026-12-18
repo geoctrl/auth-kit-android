@@ -1,0 +1,7 @@
+# JitPack builds a tag on first request and serves
+# com.github.geoctrl.auth-kit-android:core:<tag> and :ui:<tag>.
+jdk:
+  - openjdk17
+install:
+  # The tag becomes the version, so ui's POM points at the core JitPack serves for the same tag.
+  - ./gradlew :core:publishToMavenLocal :ui:publishToMavenLocal -PVERSION_NAME=$VERSION -x lint -x test

@@ -1,9 +1,9 @@
 name: CI
 
+# Builds and tests only. Nothing is published from here: JitPack builds tagged releases itself.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 
 concurrency:
@@ -51,8 +51,8 @@ jobs:
           script: adb shell svc power stayon true && ./gradlew connectedDebugAndroidTest
 
   integration:
-    # Needs the server image, which isn't on GHCR yet. Turn on with repository variables
-    # AUTHKIT_SERVER_REPO=<owner>/<server repo> and AUTHKIT_SERVER_IMAGE=ghcr.io/<owner>/auth-kit-server:0.1.4.
+    # Runs against the pinned server image. Turn on with repository variables
+    # AUTHKIT_SERVER_REPO=geoctrl/auth-kit-server and AUTHKIT_SERVER_IMAGE=ghcr.io/geoctrl/auth-kit-server:0.1.4.
     name: Integration (server dev stack)
     if: vars.AUTHKIT_SERVER_REPO != ''
     runs-on: ubuntu-latest
@@ -73,7 +73,7 @@ jobs:
         with:
           repository: ${{ vars.AUTHKIT_SERVER_REPO }}
           # compose.yaml passing MAGIC_LINK_URL & co. through (after v0.1.4; same image).
-          ref: 30a3589
+          ref: 30a358902a64fffde15396497265723578473719
           path: server
       - uses: actions/setup-java@v4
         with:

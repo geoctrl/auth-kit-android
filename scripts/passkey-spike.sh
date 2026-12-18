@@ -10,13 +10,12 @@
 set -euo pipefail
 
 APP_ID="${APP_ID:-app.fullplate.passkeyspike}"
-SERVER_IMAGE="${SERVER_IMAGE:-auth-kit-server:0.1.4}"
+SERVER_IMAGE="${SERVER_IMAGE:-ghcr.io/geoctrl/auth-kit-server:0.1.4}"
 PROJECT=authkit-android-spike
 export AUTH_PORT=3140 BACKEND_PORT=3240 PG_PORT=5438 AUTH_KIT_IMAGE="$SERVER_IMAGE"
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 server_repo="${SERVER_REPO:-$here/../server}"
-[ -f "$server_repo/compose.yaml" ] || server_repo="$HOME/projects/auth-kit/server"
 adb="${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb"
 export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}"
 
