@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -24,12 +26,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.authkit.core.AuthClient
+import dev.authkit.core.SignInMethod
 import dev.authkit.core.passkey.CredentialManagerPasskeys
 import dev.authkit.core.redirect.CustomTabs
 import kotlinx.coroutines.launch
 
 /**
- * The account screen: who's signed in, linked sign-in methods, passkeys, sign out and delete
+ * The account screen: who's signed in, linked sign-in methods, change password (for users with
+ * one), passkeys (when the server has them on), sign out and delete
  * account (required in-app by the App Store; Play expects it too).
  *
  * The screen scrolls itself: give it bounded height, not a vertically scrolling parent.
@@ -42,15 +46,23 @@ public fun AccountScreen(
     modifier: Modifier = Modifier,
     strings: AuthKitStrings = AuthKitStrings.Default,
     showPasskeys: Boolean = true,
-    /** Redirect providers the user can connect, e.g. `listOf("apple")`. Needs `AuthKitConfig.redirectUri`. */
+    /**
+     * Redirect providers the user can connect, e.g. `listOf("apple")`. Needs `AuthKitConfig.redirectUri`.
+     * Only those the server has on are shown.
+     */
     linkProviders: List<String> = emptyList(),
+    /** The server's methods, if the app already has them; null fetches `GET /api/auth-kit/config`. */
+    methods: List<String>? = null,
     model: AccountModel = remember(client, strings) { AccountModel(client, strings) }
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    LaunchedEffect(model) { model.load() }
+    LaunchedEffect(model, methods) {
+        model.loadMethods(methods)
+        model.load()
+    }
 
     Column(
         modifier = modifier
@@ -62,8 +74,19 @@ public fun AccountScreen(
         client.currentUser?.let { Text(strings.signedInAs(it.email), style = MaterialTheme.typography.bodyMedium) }
 
         Text(strings.signInMethods, style = MaterialTheme.typography.titleMedium)
-        // Email codes always work and have no account row: listed so the user sees a way back in.
-        ItemRow(label = strings.emailCodeMethod, action = null, enabled = false, tag = "authkit.account.email") {}
+        // Emailed sign-ins have no account row: listed so the user sees a way back in.
+        if (model.isOn(SignInMethod.EMAIL_OTP)) {
+            ItemRow(label = strings.emailCodeMethod, action = null, enabled = false, tag = "authkit.account.email") {}
+        }
+        if (model.isOn(SignInMethod.MAGIC_LINK) && state.methods != null) {
+            ItemRow(
+                label = strings.magicLinkMethod,
+                action = null,
+                enabled = false,
+                tag = "authkit.account.magicLink"
+            ) {
+            }
+        }
         state.accounts.forEach { account ->
             ItemRow(
                 label = strings.providerName(account.providerId),
@@ -73,7 +96,7 @@ public fun AccountScreen(
             ) { scope.launch { model.unlink(account) } }
         }
 
-        model.connectable(linkProviders).forEach { provider ->
+        model.connectable(linkProviders.filter(model::isOn)).forEach { provider ->
             OutlinedButton(
                 onClick = { scope.launch { model.startLink(provider)?.let { CustomTabs.open(context, it) } } },
                 enabled = !state.busy,
@@ -81,7 +104,51 @@ public fun AccountScreen(
             ) { Text(strings.connectProvider(strings.providerName(provider))) }
         }
 
-        if (showPasskeys) {
+        if (model.hasPassword) {
+            if (state.changingPassword) {
+                Text(strings.changePassword, style = MaterialTheme.typography.titleMedium)
+                PasswordField(
+                    state.currentPassword,
+                    model::onCurrentPasswordChange,
+                    strings.currentPasswordLabel,
+                    state.busy,
+                    "authkit.currentPassword"
+                )
+                PasswordField(
+                    state.newPassword,
+                    model::onNewPasswordChange,
+                    strings.newPasswordLabel,
+                    state.busy,
+                    "authkit.newPassword",
+                    onDone = { scope.launch { model.changePassword() } }
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = state.signOutOtherDevices,
+                        onCheckedChange = model::onSignOutOtherDevicesChange,
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("authkit.signOutOthers")
+                    )
+                    Text(strings.signOutOtherDevices, style = MaterialTheme.typography.bodyMedium)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { scope.launch { model.changePassword() } },
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("authkit.savePassword")
+                    ) { Text(strings.savePassword) }
+                    TextButton(onClick = model::cancelChangePassword, enabled = !state.busy) { Text(strings.cancel) }
+                }
+            } else {
+                OutlinedButton(
+                    onClick = model::startChangePassword,
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth().testTag("authkit.changePassword")
+                ) { Text(strings.changePassword) }
+            }
+        }
+
+        if (showPasskeys && model.isOn(SignInMethod.PASSKEY)) {
             Text(strings.passkeys, style = MaterialTheme.typography.titleMedium)
             state.passkeys.forEach { passkey ->
                 ItemRow(

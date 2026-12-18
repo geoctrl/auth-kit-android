@@ -2,11 +2,11 @@
 
 Kotlin library for Android apps that sign in through an [auth-kit server](../server) (Better Auth).
 
-- **`core`**: the API client. Email codes, Google (Credential Manager), passkeys (Credential Manager), redirect sign-in (Apple and others, via Custom Tab + one-time token), linked sign-ins, sign out, delete account. The session token is AES-GCM encrypted with an Android Keystore key. Session state is a `StateFlow`. JWTs for your backend are cached and refreshed, and an OkHttp interceptor attaches them.
-- **`ui`** (optional): Compose sign-in and account screens. Strings come from your app; colors and type from your `MaterialTheme`.
+- **`core`**: the API client. Email and password (sign up, verify, reset, change), magic links, email codes, Google (Credential Manager), passkeys (Credential Manager), redirect sign-in (Apple and others, via Custom Tab + one-time token), linked sign-ins, sign out, delete account. The session token is AES-GCM encrypted with an Android Keystore key. Session state is a `StateFlow`. JWTs for your backend are cached and refreshed, and an OkHttp interceptor attaches them.
+- **`ui`** (optional): Compose sign-in, reset-password and account screens, showing the methods the server has on. Strings come from your app; colors and type from your `MaterialTheme`.
 - **`sample`**: the passkey spike harness. Not published.
 
-**Supported server versions:** `>=0.1.3 <0.2.0` (`AuthKitConfig.SUPPORTED_SERVER`). 0.1.3 changed native linking (a confirm step); this release doesn't work with older servers for linking. Tests run against `auth-kit-server:0.1.3`.
+**Supported server versions:** `>=0.1.4 <0.2.0` (`AuthKitConfig.SUPPORTED_SERVER`). 0.1.4 added per-method switches (every method is off unless the server turns it on), `GET /api/auth-kit/config`, email and password, and magic links. Tests run against `auth-kit-server:0.1.4`.
 **Requires:** minSdk 28, Java 17. Group `dev.authkit` is a placeholder until the GitHub owner is chosen.
 
 ## Add the dependency
@@ -30,8 +30,8 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("dev.authkit:core:0.1.2")
-    implementation("dev.authkit:ui:0.1.2") // optional
+    implementation("dev.authkit:core:0.2.0")
+    implementation("dev.authkit:ui:0.2.0") // optional
 }
 ```
 
@@ -45,6 +45,10 @@ val auth = AuthClient(
         authUrl = "https://auth.fullplate.app",
         redirectUri = "https://fullplate.app/auth/callback", // for redirect sign-in; in the server's NATIVE_REDIRECT_URLS
         googleServerClientId = "<web client id>.apps.googleusercontent.com", // first of GOOGLE_CLIENT_IDS
+        // The server's MAGIC_LINK_URL, RESET_PASSWORD_URL, VERIFY_EMAIL_URL: App Links into this app.
+        magicLinkUrl = "https://fullplate.app/auth/magic-link",
+        resetPasswordUrl = "https://fullplate.app/auth/reset-password",
+        verifyEmailUrl = "https://fullplate.app/auth/verify-email",
     ),
     KeystoreSessionStore(applicationContext),
 )
@@ -57,7 +61,9 @@ Make one `AuthClient` per app and keep it in your DI container or `Application`.
 ### What the app supplies
 - **Passkeys:** `https://<rpID>/.well-known/assetlinks.json` lists your package with `delegate_permission/common.get_login_creds` and the SHA-256 fingerprints of every signing key (debug, upload/release, Play App Signing). Serve it on the rpID domain itself: status 200, `application/json`, **no redirect**. Android's check doesn't follow redirects. Each key's `android:apk-key-hash:` origin goes into the server's `PASSKEY_ORIGINS`. `./gradlew :sample:printApkKeyHash` prints both for a keystore, and `scripts/apk-key-hash.sh <fingerprint>` converts a Play Console fingerprint.
 - **Google:** an Android OAuth client in the same Google Cloud project as the web client (package + SHA-1 of each signing key). Pass the **web** client ID as `googleServerClientId`.
-- **Redirect sign-in:** an intent filter for `redirectUri`, preferably a verified https app link (same `assetlinks.json`, `handle_all_urls`). Route it to `auth.completeRedirectSignIn(url)`.
+- **Redirect sign-in:** an intent filter for `redirectUri`, preferably a verified https app link (same `assetlinks.json`, `handle_all_urls`).
+- **Email links:** the server emails `<MAGIC_LINK_URL>?token=…` (and the reset and verify pages). Make those paths verified App Links (`android:autoVerify="true"`, `handle_all_urls` in `assetlinks.json`), so the app opens them when installed and the web page handles them otherwise. The server only takes http(s) URLs there, so not a custom scheme.
+- **Route every incoming link** to `auth.handle(url)` (or `signInModel.handleLink(url)` with the UI). It recognises the four URLs above and does the right step.
 
 ## Use core alone
 
@@ -69,6 +75,32 @@ auth.state.collect { state ->
         AuthState.SignedOut -> showSignIn()
         is AuthState.SignedIn -> showHome(state.user)
     }
+}
+
+// What the server has on: show only these (cached 5 minutes)
+val methods = auth.fetchConfig().methods   // e.g. ["email-password", "magic-link", "google", "apple"]
+
+// Email and password
+when (auth.signUpWithEmail(email, password, name)) {
+    SignUpResult.CheckEmail -> showCheckYourEmail()  // verification on (default); same answer for a taken email
+    is SignUpResult.SignedIn -> {}                  // verification off
+}
+auth.signInWithEmail(email, password)      // INVALID_EMAIL_OR_PASSWORD; EMAIL_NOT_VERIFIED -> offer:
+auth.resendVerificationEmail(email)
+auth.requestPasswordReset(email)           // always succeeds; the link comes back through handle()
+auth.resetPassword(token, newPassword)     // signs out everywhere, doesn't sign in
+auth.changePassword(current, new, revokeOtherSessions = true)  // keeps the new session token
+
+// Magic link
+auth.sendMagicLink(email)
+
+// Incoming app links: magic link (signs in), verify email, reset password, redirect sign-in or link
+when (val link = auth.handle(url)) {
+    is IncomingLink.SignedIn -> {}                         // state is SignedIn now
+    IncomingLink.EmailVerified -> showSignIn("Email confirmed")
+    is IncomingLink.ResetPassword -> showNewPassword(link.token)
+    is IncomingLink.Linked -> showAccounts(link.accounts)
+    null -> {}                                             // not an auth link
 }
 
 // Email code
@@ -92,12 +124,8 @@ auth.listAccounts(); auth.linkWithIdToken("google", token, nonce); auth.unlinkAc
 // verifier, sends its SHA-256, and confirms the ticket the browser brings back with it.
 CustomTabs.open(activity, auth.startRedirectLink("apple"))  // a Custom Tab keeps cookies, which the flow needs
 
-// One redirect URI serves both browser flows; route the app link by what's pending:
-when (auth.pendingRedirect()) {
-    RedirectKind.SignIn -> auth.completeRedirectSignIn(url)
-    RedirectKind.Link -> auth.completeRedirectLink(url)   // confirms the ticket, returns fresh list-accounts
-    null -> {}                                           // not ours, or expired
-}
+// One redirect URI serves both browser flows; handle(url) routes it by what's pending
+// (completeRedirectSignIn / completeRedirectLink, which confirms the ticket).
 
 // Sign out, delete
 auth.signOut()
@@ -122,14 +150,18 @@ MyAppTheme {
     when (state) {
         AuthState.SignedOut -> SignInScreen(
             auth,
-            options = SignInOptions(google = true, passkeys = true, redirectProviders = listOf("apple")),
-            strings = MyStrings, // an AuthKitStrings held in a val; default AuthKitStrings.Default
+            model = signInModel,  // remember(auth) { SignInModel(auth, MyStrings) }
+            strings = MyStrings,  // an AuthKitStrings held in a val; default AuthKitStrings.Default
         )
         is AuthState.SignedIn -> AccountScreen(auth, strings = MyStrings, linkProviders = listOf("apple"), model = accountModel)
         AuthState.Unknown -> Splash()
     }
 }
 ```
+
+The sign-in screen asks the server which methods are on (`SignInOptions(methods = …)` to say yourself, `only = …` to hide some) and shows them: email and password with "Create an account" and "Forgot password?", "Email me a sign-in link", email code, passkey, Google (needs `googleServerClientId`) and Apple (needs `redirectUri`). Emailed steps end on "check your email" with "Send it again"; a sign-in refused with `EMAIL_NOT_VERIFIED` goes there too. Send incoming app links to `signInModel.handleLink(url)`: a magic link signs in, a verification link shows a notice, and a reset link shows `ResetPasswordScreen` (also usable on its own).
+
+The account screen shows "Change password" when the user has one (a `credential` account), lists the emailed ways back in that the server has on, and hides passkeys unless they're on.
 
 With `linkProviders`, the account screen shows "Connect Apple" for providers not linked yet. Hold the `AccountModel` yourself (`remember(auth) { AccountModel(auth, MyStrings) }`) and send the app link to `accountModel.completeLink(url)` when `auth.pendingRedirect()` is `Link`. It refreshes the list and shows the result.
 
@@ -147,11 +179,11 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./gradlew build                       # compile, unit tests, Android lint, ktlint
 ~/Library/Android/sdk/emulator/emulator -avd fp_pixel &
 ./gradlew connectedDebugAndroidTest   # Keystore and Compose tests on the emulator
-scripts/dev-stack.sh up               # server dev stack on ports 3140/3240/5438, image auth-kit-server:0.1.3
+scripts/dev-stack.sh up               # server dev stack on ports 3140/3240/5438, image auth-kit-server:0.1.4, every method on, email links at https://localhost/auth/*
 scripts/dev-stack.sh test             # integration tests: JVM (localhost) and emulator (10.0.2.2)
 scripts/dev-stack.sh down
 ```
 
-The integration tests are skipped unless `AUTHKIT_AUTH_URL`/`AUTHKIT_BACKEND_URL` are set (JVM) or the `authkitAuthUrl`/`authkitBackendUrl` instrumentation arguments are given (emulator). See `.env.example`. They sign in with an email code read from the server's fake backend, mint a JWT, and run passkey registration and sign-in with a software authenticator using an `android:apk-key-hash:` origin. They also check the sign-up gate and delete the account. The link test checks link-intent validation (`PROVIDER_NOT_FOUND`, `INVALID_REDIRECT`), that the link URL carries no session token and sets no session cookie, that a reused link ends in `invalid_link_code`, and that the real `link-confirm` refuses a made-up ticket (`INVALID_TICKET`). `dev-stack.sh` turns Google on with placeholder IDs for this; the test stops at the redirect to Google.
+The integration tests are skipped unless `AUTHKIT_AUTH_URL`/`AUTHKIT_BACKEND_URL` are set (JVM) or the `authkitAuthUrl`/`authkitBackendUrl` instrumentation arguments are given (emulator). See `.env.example`. They sign in with an email code read from the server's fake backend, mint a JWT, and run passkey registration and sign-in with a software authenticator using an `android:apk-key-hash:` origin. They also check the sign-up gate and delete the account. The 0.1.4 tests read `/api/auth-kit/config`; run password sign-up, verification through `handle()`, `EMAIL_NOT_VERIFIED`, sign-in, change password (with the new token), and reset through `handle()` with a single-use token; and sign in through a magic link once. The link test checks link-intent validation (`PROVIDER_NOT_FOUND`, `INVALID_REDIRECT`), that the link URL carries no session token and sets no session cookie, that a reused link ends in `invalid_link_code`, and that the real `link-confirm` refuses a made-up ticket (`INVALID_TICKET`). `dev-stack.sh` turns Google on with placeholder IDs for this; the test stops at the redirect to Google.
 
 `./gradlew publishToMavenLocal` builds the `core` and `ui` AARs locally.

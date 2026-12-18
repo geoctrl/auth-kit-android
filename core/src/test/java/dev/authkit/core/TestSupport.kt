@@ -37,7 +37,13 @@ internal class Harness(
     var nowMillis: Long = 1_800_000_000_000L,
     redirectUri: String? = "dev.authkit.sample://auth/callback"
 ) {
-    val config = AuthKitConfig(server.url("/").toString(), redirectUri = redirectUri)
+    val config = AuthKitConfig(
+        server.url("/").toString(),
+        redirectUri = redirectUri,
+        magicLinkUrl = MAGIC_LINK_URL,
+        resetPasswordUrl = RESET_PASSWORD_URL,
+        verifyEmailUrl = VERIFY_EMAIL_URL
+    )
     val client = AuthClient(config, store, clockMillis = { nowMillis })
     val nowSeconds get() = nowMillis / 1000
 
@@ -49,3 +55,7 @@ internal class Harness(
 
     fun close() = server.shutdown()
 }
+
+internal const val MAGIC_LINK_URL = "https://app.example/auth/magic-link"
+internal const val RESET_PASSWORD_URL = "https://app.example/auth/reset-password"
+internal const val VERIFY_EMAIL_URL = "https://app.example/auth/verify-email"

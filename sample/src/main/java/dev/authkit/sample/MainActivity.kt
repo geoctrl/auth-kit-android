@@ -39,14 +39,14 @@ import dev.authkit.core.storage.KeystoreSessionStore
 import dev.authkit.ui.AccountModel
 import dev.authkit.ui.AccountScreen
 import dev.authkit.ui.SignInModel
-import dev.authkit.ui.SignInOptions
 import dev.authkit.ui.SignInScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * The passkey spike harness. Set the server, sign in with an email code, add a passkey, sign out,
- * sign in with the passkey, and look at the JWT's claims.
+ * The sample and passkey spike harness. The sign-in screen shows what the server has on
+ * (`/api/auth-kit/config`): password, magic link, email code, passkey, Google, Apple. Email links
+ * open the app (see the manifest); the JWT card shows the backend token's claims.
  */
 class MainActivity : ComponentActivity() {
     private val redirects = MutableStateFlow<String?>(null)
@@ -73,7 +73,10 @@ private fun clientFor(context: android.content.Context, settings: SampleSettings
         authUrl = settings.authUrl,
         redirectUri = SampleSettings.REDIRECT_URI,
         googleServerClientId = settings.googleClientId.ifBlank { null },
-        origin = settings.origin.ifBlank { null }
+        origin = settings.origin.ifBlank { null },
+        magicLinkUrl = "${BuildConfig.LINK_BASE}/magic-link",
+        resetPasswordUrl = "${BuildConfig.LINK_BASE}/reset-password",
+        verifyEmailUrl = "${BuildConfig.LINK_BASE}/verify-email"
     ),
     KeystoreSessionStore(context)
 )
@@ -92,12 +95,12 @@ private fun Harness(redirects: MutableStateFlow<String?>) {
     LaunchedEffect(client, redirect) {
         val url = redirect ?: return@LaunchedEffect
         redirects.value = null
-        if (!client.isRedirect(url)) return@LaunchedEffect
-        // One redirect URI serves both browser flows; the client knows which one is pending.
-        when (client.pendingRedirect()) {
-            RedirectKind.SignIn -> runCatching { client.completeRedirectSignIn(url) }.onFailure(signIn::showError)
-            RedirectKind.Link -> account.completeLink(url)
-            null -> Unit
+        // A link finishing "Connect Apple" belongs to the account screen; everything else
+        // (magic link, verify email, reset password, redirect sign-in) to the sign-in screen.
+        if (client.isRedirect(url) && client.pendingRedirect() == RedirectKind.Link) {
+            account.completeLink(url)
+        } else {
+            signIn.handleLink(url)
         }
     }
 
@@ -112,12 +115,7 @@ private fun Harness(redirects: MutableStateFlow<String?>) {
             AuthState.SignedOut -> SignInScreen(
                 client,
                 modifier = Modifier.weight(1f),
-                model = signIn,
-                options = SignInOptions(
-                    google = settings.googleClientId.isNotBlank(),
-                    passkeys = true,
-                    redirectProviders = listOf("apple")
-                )
+                model = signIn
             )
             is AuthState.SignedIn -> {
                 JwtCard(client)

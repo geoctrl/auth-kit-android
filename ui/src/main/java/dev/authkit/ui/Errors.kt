@@ -17,6 +17,14 @@ internal fun AuthKitStrings.messageFor(error: Throwable): String? = when (error)
         error.code == AuthKitException.INVALID_OTP -> errorInvalidCode
         error.code == AuthKitException.OTP_EXPIRED -> errorCodeExpired
         error.code == AuthKitException.TOO_MANY_ATTEMPTS -> errorTooManyAttempts
+        error.code == AuthKitException.INVALID_EMAIL_OR_PASSWORD -> errorWrongCredentials
+        error.code == AuthKitException.INVALID_PASSWORD -> errorWrongPassword
+        error.code == AuthKitException.PASSWORD_TOO_SHORT -> errorPasswordLength
+        error.code == AuthKitException.PASSWORD_TOO_LONG -> errorPasswordLength
+        error.code == AuthKitException.USER_ALREADY_EXISTS -> errorAccountExists
+        error.code == AuthKitException.INVALID_TOKEN -> errorLinkInvalid
+        error.code == AuthKitException.TOKEN_EXPIRED -> errorLinkInvalid
+        error.code == AuthKitException.EMAIL_SEND_FAILED -> errorEmailSendFailed
         error.code == AuthKitException.LINK_EMAIL_UNVERIFIED -> errorLinkEmailUnverified
         error.code == AuthKitException.LINK_ALREADY_LINKED_ELSEWHERE -> errorLinkedElsewhere
         error.code == AuthKitException.ACCOUNT_ALREADY_LINKED -> errorLinkedElsewhere

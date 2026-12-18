@@ -150,6 +150,52 @@ class AccountModelTest {
         }
     }
 
+    @Test fun `change password checks locally, then keeps the new token`() = runTest {
+        signIn()
+        model.startChangePassword()
+        model.changePassword()
+        assertEquals(AuthKitStrings.Default.errorPasswordRequired, model.state.value.error)
+        model.onCurrentPasswordChange("old-password")
+        model.onNewPasswordChange("short")
+        model.changePassword()
+        assertEquals(AuthKitStrings.Default.errorPasswordLength, model.state.value.error)
+
+        model.onNewPasswordChange("new-password")
+        server.enqueue(err(400, "INVALID_PASSWORD"))
+        model.changePassword()
+        assertEquals(AuthKitStrings.Default.errorWrongPassword, model.state.value.error)
+        drain()
+
+        server.enqueue(ok("""{"token":"s2","user":$USER}""").setHeader("set-auth-token", "s2.sig"))
+        model.changePassword()
+        val req = server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS)!!
+        assertTrue(req.body.readUtf8().contains("\"revokeOtherSessions\":true"))
+        assertFalse(model.state.value.changingPassword)
+        assertEquals(AuthKitStrings.Default.passwordChanged, model.state.value.notice)
+        server.enqueue(ok("[]"))
+        client.listAccounts()
+        assertEquals(
+            "Bearer s2.sig",
+            server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS)!!.getHeader("Authorization")
+        )
+    }
+
+    @Test fun `last method can only go when an emailed sign-in is on`() = runTest {
+        signIn()
+        server.enqueue(ok("""[{"id":"a1","providerId":"credential","accountId":"u1","userId":"u1","scopes":[]}]"""))
+        server.enqueue(ok("[]"))
+        model.load()
+        drain()
+        val password = model.state.value.accounts.single()
+        assertTrue(model.hasPassword)
+        assertTrue(model.canUnlink(password)) // methods unknown
+        model.loadMethods(listOf("email-password", "google"))
+        assertFalse(model.canUnlink(password))
+        assertFalse(model.isOn("passkey"))
+        model.loadMethods(listOf("email-password", "magic-link"))
+        assertTrue(model.canUnlink(password))
+    }
+
     private val redirectClient by lazy {
         AuthClient(
             AuthKitConfig(server.url("/").toString(), redirectUri = "authkit-dev://auth/callback"),

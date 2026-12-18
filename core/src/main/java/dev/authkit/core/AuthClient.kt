@@ -41,6 +41,8 @@ public class AuthClient(
     private val mutableState = MutableStateFlow<AuthState>(AuthState.Unknown)
     private val tokens = TokenCache(clockSeconds = { clockMillis() / 1000 }) { fetchJwt() }
 
+    @Volatile private var cachedConfig: Pair<ServerConfig, Long>? = null
+
     /** [AuthState.Unknown] until [restore]; then signed in or out. */
     public val state: StateFlow<AuthState> = mutableState.asStateFlow()
 
@@ -80,6 +82,154 @@ public class AuthClient(
         val user = parsed.user ?: return null.also { signOutLocally() }
         saveSession(result.authToken ?: stored.token, user, clearJwt = false)
         return user
+    }
+
+    // Server config
+
+    /**
+     * The sign-in methods the server has on (`GET /api/auth-kit/config`), cached for 5 minutes
+     * like the server's `Cache-Control`. Show only these. [refresh] skips the cache.
+     */
+    public suspend fun fetchConfig(refresh: Boolean = false): ServerConfig {
+        val cached = cachedConfig
+        if (!refresh && cached != null && clockMillis() - cached.second < CONFIG_MAX_AGE_MS) return cached.first
+        val config = decode<ServerConfig>(http.get(config.kit("config")).body)
+        cachedConfig = config to clockMillis()
+        return config
+    }
+
+    // Email and password (server 0.1.4+, EMAIL_PASSWORD_ENABLED)
+
+    /**
+     * Creates an account. While the server requires verification (the default) there's no session:
+     * the result is [SignUpResult.CheckEmail], for a taken email too. Errors:
+     * [AuthKitException.SIGN_UP_NOT_ALLOWED], [AuthKitException.PASSWORD_TOO_SHORT] / `_LONG`
+     * (8–128 characters), and [AuthKitException.USER_ALREADY_EXISTS] when verification is off.
+     */
+    public suspend fun signUpWithEmail(email: String, password: String, name: String): SignUpResult {
+        val result = http.post(config.api("sign-up/email"), encode(SignUpBody(email.trim(), password, name.trim())))
+        val body = decode<SignInBody>(result.body)
+        if (result.authToken == null && body.token == null) return SignUpResult.CheckEmail
+        return SignUpResult.SignedIn(completeSignIn(result))
+    }
+
+    /** Sends the verification email again. The server answers the same whether or not the email exists. */
+    public suspend fun resendVerificationEmail(email: String) {
+        http.post(config.api("send-verification-email"), encode(EmailOnlyBody(email.trim())))
+    }
+
+    /**
+     * Signs in with a password. Errors: [AuthKitException.INVALID_EMAIL_OR_PASSWORD], and
+     * [AuthKitException.EMAIL_NOT_VERIFIED] while verification is pending (offer
+     * [resendVerificationEmail]; no email is sent on its own).
+     */
+    public suspend fun signInWithEmail(email: String, password: String): User = completeSignIn(
+        http.post(config.api("sign-in/email"), encode(PasswordSignInBody(email.trim(), password)))
+    )
+
+    /**
+     * Emails a reset link to `RESET_PASSWORD_URL?token=…` if the account exists; always succeeds
+     * otherwise, so it doesn't reveal who has an account. The link comes back through [handle].
+     */
+    public suspend fun requestPasswordReset(email: String) {
+        http.post(config.api("request-password-reset"), encode(EmailOnlyBody(email.trim())))
+    }
+
+    /**
+     * Sets a new password with the token from the reset link ([IncomingLink.ResetPassword]).
+     * Signs out every session the user has, this one included, and doesn't sign in: follow with
+     * [signInWithEmail]. [AuthKitException.INVALID_TOKEN] for an unknown, used or expired link.
+     */
+    public suspend fun resetPassword(token: String, newPassword: String) {
+        http.post(config.api("reset-password"), encode(ResetPasswordBody(token, newPassword)))
+        if (readStored() != null) signOutLocally()
+    }
+
+    /**
+     * Changes the signed-in user's password. With [revokeOtherSessions] the other devices are
+     * signed out and this one gets a new session token, which is kept. Errors:
+     * [AuthKitException.INVALID_PASSWORD] for a wrong current password, the password length codes.
+     */
+    public suspend fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        revokeOtherSessions: Boolean = false
+    ): User {
+        val current = readStored() ?: throw AuthKitException.NotSignedIn()
+        val result = http.post(
+            config.api("change-password"),
+            encode(ChangePasswordBody(currentPassword, newPassword, revokeOtherSessions)),
+            bearer = current.token
+        )
+        val body = decode<SignInBody>(result.body)
+        val newToken = result.authToken ?: body.token?.takeIf { revokeOtherSessions }
+        val user = body.user ?: current.user
+        saveSession(newToken ?: current.token, user, clearJwt = newToken != null)
+        return user
+    }
+
+    // Magic link (server 0.1.4+, MAGIC_LINK_ENABLED with MAGIC_LINK_URL)
+
+    /**
+     * Emails a sign-in link to `MAGIC_LINK_URL?token=…` (10 minutes, single use). A new user is
+     * created, and the sign-up gate asked, when the link is used. [name] is kept for a new user.
+     * Route the link to [handle].
+     */
+    public suspend fun sendMagicLink(email: String, name: String? = null) {
+        http.post(config.api("sign-in/magic-link"), encode(MagicLinkBody(email.trim(), name?.trim()?.ifEmpty { null })))
+    }
+
+    /**
+     * Signs in with a magic link's token. [handle] calls this for you. Errors:
+     * [AuthKitException.INVALID_TOKEN] (unknown, used or expired), [AuthKitException.SIGN_UP_NOT_ALLOWED].
+     */
+    public suspend fun verifyMagicLink(token: String): User = completeSignIn(
+        http.get(config.api("magic-link/verify").newBuilder().addQueryParameter("token", token).build())
+    )
+
+    /**
+     * Verifies an email with the token from the verification link. [handle] calls this for you.
+     * Doesn't sign in. Errors: [AuthKitException.INVALID_TOKEN], [AuthKitException.TOKEN_EXPIRED].
+     */
+    public suspend fun verifyEmail(token: String) {
+        http.get(config.api("verify-email").newBuilder().addQueryParameter("token", token).build())
+        // Signed in already (verified from another device's link, say): pick up emailVerified.
+        if (readStored() != null) runCatching { refreshSession() }
+    }
+
+    // App links
+
+    /**
+     * The one entry point for app links. Recognises the configured [AuthKitConfig.magicLinkUrl],
+     * [AuthKitConfig.resetPasswordUrl], [AuthKitConfig.verifyEmailUrl] and
+     * [AuthKitConfig.redirectUri] (by scheme, host and path) and does the step each needs:
+     * signs in, verifies the email, hands back the reset token, or finishes a redirect sign-in or
+     * link. Returns null for a URL that isn't one of them; throws [AuthKitException] when the step
+     * fails (an `?error=` on the link becomes [AuthKitException.Server] with that code).
+     */
+    public suspend fun handle(url: String): IncomingLink? {
+        val params by lazy { query(url) }
+        fun token(): String {
+            params["error"]?.let {
+                throw AuthKitException.Server(HTTP_BAD_REQUEST, it, params["error_description"] ?: it)
+            }
+            return params["token"]?.takeIf { it.isNotBlank() }
+                ?: throw AuthKitException.Unexpected("The link has no token")
+        }
+        return when {
+            matches(url, config.magicLinkUrl) -> IncomingLink.SignedIn(verifyMagicLink(token()))
+            matches(url, config.resetPasswordUrl) -> IncomingLink.ResetPassword(token())
+            matches(url, config.verifyEmailUrl) -> {
+                verifyEmail(token())
+                IncomingLink.EmailVerified
+            }
+            isRedirect(url) -> when (pendingRedirect()) {
+                RedirectKind.SignIn -> IncomingLink.SignedIn(completeRedirectSignIn(url))
+                RedirectKind.Link -> IncomingLink.Linked(completeRedirectLink(url))
+                null -> throw AuthKitException.Unexpected("No sign-in or link pending")
+            }
+            else -> null
+        }
     }
 
     // Email code
@@ -395,6 +545,17 @@ public class AuthClient(
 
     private fun withoutQuery(url: String): String = url.substringBefore('#').substringBefore('?').trimEnd('/')
 
+    /** Same scheme, host (any case), port and path; the query is ignored. */
+    private fun matches(url: String, configured: String?): Boolean {
+        if (configured == null) return false
+        val a = url.toHttpUrlOrNull() ?: return withoutQuery(url).equals(withoutQuery(configured), ignoreCase = true)
+        val b = configured.toHttpUrlOrNull() ?: return false
+        return a.scheme == b.scheme &&
+            a.host == b.host &&
+            a.port == b.port &&
+            a.encodedPath.trimEnd('/') == b.encodedPath.trimEnd('/')
+    }
+
     private fun query(url: String): Map<String, String> {
         val raw = runCatching { URI(url).rawQuery }.getOrNull() ?: return emptyMap()
         return raw.split('&').filter { it.isNotEmpty() }.associate { pair ->
@@ -409,6 +570,7 @@ public class AuthClient(
         const val KEY_REDIRECT = "redirect"
         const val KEY_LINK = "link"
         const val REDIRECT_MAX_AGE_MS = 10 * 60 * 1000L
+        const val CONFIG_MAX_AGE_MS = 5 * 60 * 1000L
         const val HTTP_UNAUTHORIZED = 401
         const val HTTP_BAD_REQUEST = 400
     }

@@ -52,7 +52,7 @@ jobs:
 
   integration:
     # Needs the server image, which isn't on GHCR yet. Turn on with repository variables
-    # AUTHKIT_SERVER_REPO=<owner>/<server repo> and AUTHKIT_SERVER_IMAGE=ghcr.io/<owner>/auth-kit-server:0.1.3.
+    # AUTHKIT_SERVER_REPO=<owner>/<server repo> and AUTHKIT_SERVER_IMAGE=ghcr.io/<owner>/auth-kit-server:0.1.4.
     name: Integration (server dev stack)
     if: vars.AUTHKIT_SERVER_REPO != ''
     runs-on: ubuntu-latest
@@ -62,13 +62,18 @@ jobs:
       PG_PORT: "5438"
       GOOGLE_CLIENT_IDS: authkit-test.apps.googleusercontent.com
       GOOGLE_CLIENT_SECRET: authkit-test-secret
+      # Email links come back as <url>?token=…, as native apps get them.
+      MAGIC_LINK_URL: https://localhost/auth/magic-link
+      RESET_PASSWORD_URL: https://localhost/auth/reset-password
+      VERIFY_EMAIL_URL: https://localhost/auth/verify-email
       AUTH_KIT_IMAGE: ${{ vars.AUTHKIT_SERVER_IMAGE }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: ${{ vars.AUTHKIT_SERVER_REPO }}
-          ref: v0.1.3
+          # compose.yaml passing MAGIC_LINK_URL & co. through (after v0.1.4; same image).
+          ref: 30a3589
           path: server
       - uses: actions/setup-java@v4
         with:

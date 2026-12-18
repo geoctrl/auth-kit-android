@@ -31,6 +31,20 @@
                     android:path="/callback"
                     android:scheme="${redirectScheme}" />
             </intent-filter>
+            <!--
+                Email links: magic link, reset password, verify email. In production make these
+                verified App Links (android:autoVerify="true" plus assetlinks.json on the host).
+                The dev host (localhost) can't be verified, so Android asks which app opens them.
+            -->
+            <intent-filter android:autoVerify="${linkAutoVerify}">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="${linkHost}"
+                    android:pathPrefix="${linkPathPrefix}"
+                    android:scheme="${linkScheme}" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

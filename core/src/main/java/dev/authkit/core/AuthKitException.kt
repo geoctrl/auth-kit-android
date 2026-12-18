@@ -36,6 +36,17 @@ public sealed class AuthKitException(message: String, cause: Throwable? = null) 
         public const val SESSION_EXPIRED: String = "SESSION_EXPIRED"
         public const val SESSION_NOT_FRESH: String = "SESSION_NOT_FRESH"
 
+        /** Email and password, magic link and the email-link tokens (server 0.1.4+). */
+        public const val INVALID_EMAIL_OR_PASSWORD: String = "INVALID_EMAIL_OR_PASSWORD"
+        public const val EMAIL_NOT_VERIFIED: String = "EMAIL_NOT_VERIFIED"
+        public const val INVALID_PASSWORD: String = "INVALID_PASSWORD"
+        public const val PASSWORD_TOO_SHORT: String = "PASSWORD_TOO_SHORT"
+        public const val PASSWORD_TOO_LONG: String = "PASSWORD_TOO_LONG"
+        public const val USER_ALREADY_EXISTS: String = "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"
+        public const val INVALID_TOKEN: String = "INVALID_TOKEN"
+        public const val TOKEN_EXPIRED: String = "TOKEN_EXPIRED"
+        public const val EMAIL_SEND_FAILED: String = "EMAIL_SEND_FAILED"
+
         /** Errors a redirect link can end with (`<redirectUri>?error=<code>`). */
         public const val LINK_EMAIL_UNVERIFIED: String = "unable_to_link_account"
         public const val LINK_ALREADY_LINKED_ELSEWHERE: String = "account_already_linked_to_different_user"

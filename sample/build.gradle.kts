@@ -1,3 +1,4 @@
+import java.net.URI
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Base64
@@ -14,6 +15,11 @@ plugins {
 val sampleApplicationId = providers.gradleProperty("authkit.sample.applicationId").getOrElse("dev.authkit.sample")
 val defaultAuthUrl = providers.gradleProperty("authkit.sample.authUrl").getOrElse("http://10.0.2.2:3140")
 
+// Email links (MAGIC_LINK_URL, RESET_PASSWORD_URL, VERIFY_EMAIL_URL on the server) are
+// <linkBase>/magic-link, /reset-password, /verify-email. scripts/dev-stack.sh uses https://localhost/auth.
+val linkBase = providers.gradleProperty("authkit.sample.linkBase").getOrElse("https://localhost/auth").trimEnd('/')
+val linkUri = URI(linkBase)
+
 android {
     namespace = "dev.authkit.sample"
     compileSdk = 36
@@ -26,6 +32,12 @@ android {
         versionName = project.version.toString()
         buildConfigField("String", "DEFAULT_AUTH_URL", "\"$defaultAuthUrl\"")
         manifestPlaceholders["redirectScheme"] = "authkit-dev"
+        buildConfigField("String", "LINK_BASE", "\"$linkBase\"")
+        manifestPlaceholders["linkScheme"] = linkUri.scheme
+        manifestPlaceholders["linkHost"] = linkUri.host
+        manifestPlaceholders["linkPathPrefix"] = linkUri.path.ifEmpty { "/" }
+        // A real host is a verified App Link (needs assetlinks.json there); localhost can't be.
+        manifestPlaceholders["linkAutoVerify"] = (linkUri.scheme == "https" && linkUri.host != "localhost").toString()
     }
 
     compileOptions {

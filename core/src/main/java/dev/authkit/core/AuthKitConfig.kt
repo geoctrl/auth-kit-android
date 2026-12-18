@@ -16,12 +16,19 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  * @param origin the `Origin` sent on passkey verify calls. Defaults to [authUrl]'s origin. Set it
  *   to the server's `BETTER_AUTH_URL` origin when the app reaches the server under another name,
  *   e.g. `http://localhost:3140` while the emulator calls `http://10.0.2.2:3140`.
+ * @property magicLinkUrl the server's `MAGIC_LINK_URL`: the App Link that emailed sign-in links
+ *   open. [AuthClient.handle] signs in from it.
+ * @property resetPasswordUrl the server's `RESET_PASSWORD_URL`. [AuthClient.handle] returns its token.
+ * @property verifyEmailUrl the server's `VERIFY_EMAIL_URL`. [AuthClient.handle] verifies the email.
  */
 public class AuthKitConfig(
     authUrl: String,
     public val redirectUri: String? = null,
     public val googleServerClientId: String? = null,
-    origin: String? = null
+    origin: String? = null,
+    public val magicLinkUrl: String? = null,
+    public val resetPasswordUrl: String? = null,
+    public val verifyEmailUrl: String? = null
 ) {
     public val authUrl: HttpUrl = authUrl.trimEnd('/').toHttpUrl()
 
@@ -42,6 +49,6 @@ public class AuthKitConfig(
 
     public companion object {
         /** Server versions this release is tested against. */
-        public const val SUPPORTED_SERVER: String = ">=0.1.3 <0.2.0"
+        public const val SUPPORTED_SERVER: String = ">=0.1.4 <0.2.0"
     }
 }

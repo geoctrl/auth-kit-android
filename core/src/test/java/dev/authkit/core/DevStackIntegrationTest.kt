@@ -19,7 +19,8 @@ import org.junit.Test
 /**
  * Against the server's dev stack (compose.yaml). Skipped unless AUTHKIT_AUTH_URL and
  * AUTHKIT_BACKEND_URL are set, e.g. http://localhost:3140 and http://localhost:3240.
- * The stack rate-limits sign-in codes to 3 a minute per IP, so this sends two.
+ * Expects every sign-in method on (the dev stack's default) and the email-link pages set as
+ * scripts/dev-stack.sh sets them (MAGIC_LINK_URL=https://localhost/auth/magic-link and so on).
  */
 class DevStackIntegrationTest {
     private val authUrl = System.getenv("AUTHKIT_AUTH_URL")
@@ -38,13 +39,103 @@ class DevStackIntegrationTest {
         return data["code"]!!.jsonPrimitive.content
     }
 
+    private fun latestLink(email: String, type: String): String {
+        val emails = Json.parseToJsonElement(backend("GET", "/test/emails?to=$email")).jsonObject["emails"]!!.jsonArray
+        val mail = emails.first { it.jsonObject["type"]!!.jsonPrimitive.content == type }
+        return mail.jsonObject["data"]!!.jsonObject["url"]!!.jsonPrimitive.content
+    }
+
+    private fun linkClient() = AuthClient(
+        AuthKitConfig(
+            authUrl!!,
+            magicLinkUrl = "https://localhost/auth/magic-link",
+            resetPasswordUrl = "https://localhost/auth/reset-password",
+            verifyEmailUrl = "https://localhost/auth/verify-email"
+        ),
+        InMemorySessionStore()
+    )
+
+    @Test fun configListsTheDevStacksMethods() = runBlocking {
+        assumeTrue(authUrl != null && backendUrl != null)
+        val config = linkClient().fetchConfig()
+        assertEquals("0.1.4", config.version)
+        for (m in listOf(
+            SignInMethod.EMAIL_PASSWORD,
+            SignInMethod.EMAIL_OTP,
+            SignInMethod.MAGIC_LINK,
+            SignInMethod.PASSKEY
+        )) {
+            assertTrue("$m in ${config.methods}", config.has(m))
+        }
+    }
+
+    @Test fun passwordSignUpVerifySignInChangeAndReset() = runBlocking {
+        assumeTrue(authUrl != null && backendUrl != null)
+        val client = linkClient()
+        val email = "password-${UUID.randomUUID()}@example.com"
+
+        val short = runCatching { client.signUpWithEmail(email, "short", "Pat") }.exceptionOrNull()
+        assertTrue("$short", short!!.hasAuthCode(AuthKitException.PASSWORD_TOO_SHORT))
+        assertEquals(SignUpResult.CheckEmail, client.signUpWithEmail(email, "password-one", "Pat"))
+        // A taken email gets the same answer.
+        assertEquals(SignUpResult.CheckEmail, client.signUpWithEmail(email, "password-two", "Pat"))
+
+        val unverified = runCatching { client.signInWithEmail(email, "password-one") }.exceptionOrNull()
+        assertTrue("$unverified", unverified!!.hasAuthCode(AuthKitException.EMAIL_NOT_VERIFIED))
+        client.resendVerificationEmail(email)
+
+        assertEquals(IncomingLink.EmailVerified, client.handle(latestLink(email, "verify-email")))
+        assertEquals(AuthState.Unknown, client.state.value) // verifying doesn't sign in
+
+        val wrong = runCatching { client.signInWithEmail(email, "not-the-password") }.exceptionOrNull()
+        assertTrue("$wrong", wrong!!.hasAuthCode(AuthKitException.INVALID_EMAIL_OR_PASSWORD))
+        val user = client.signInWithEmail(email, "password-one")
+        assertTrue(user.emailVerified)
+        assertEquals(user.id, client.backendToken().claims["sub"])
+
+        val badCurrent = runCatching { client.changePassword("nope-nope", "password-two") }.exceptionOrNull()
+        assertTrue("$badCurrent", badCurrent!!.hasAuthCode(AuthKitException.INVALID_PASSWORD))
+        client.changePassword("password-one", "password-two", revokeOtherSessions = true)
+        // The new token from set-auth-token works.
+        assertEquals(user.id, client.refreshSession()?.id)
+
+        client.requestPasswordReset(email)
+        val reset = client.handle(latestLink(email, "reset-password")) as IncomingLink.ResetPassword
+        client.resetPassword(reset.token, "password-three")
+        assertEquals(AuthState.SignedOut, client.state.value)
+        val reused = runCatching { client.resetPassword(reset.token, "password-four") }.exceptionOrNull()
+        assertTrue("$reused", reused!!.hasAuthCode(AuthKitException.INVALID_TOKEN))
+        assertEquals(user.id, client.signInWithEmail(email, "password-three").id)
+        client.deleteAccount()
+        Unit
+    }
+
+    @Test fun magicLinkSignsInOnceThroughHandle() = runBlocking {
+        assumeTrue(authUrl != null && backendUrl != null)
+        val client = linkClient()
+        val email = "magic-${UUID.randomUUID()}@example.com"
+        client.sendMagicLink(email, name = "Mags")
+        val link = latestLink(email, "magic-link")
+        assertTrue(link, link.startsWith("https://localhost/auth/magic-link?token="))
+
+        val signedIn = client.handle(link) as IncomingLink.SignedIn
+        assertEquals(email, signedIn.user.email)
+        assertTrue(signedIn.user.emailVerified)
+        assertEquals(signedIn.user.id, client.backendToken().claims["sub"])
+
+        val again = runCatching { linkClient().handle(link) }.exceptionOrNull()
+        assertTrue("$again", again!!.hasAuthCode(AuthKitException.INVALID_TOKEN))
+        client.deleteAccount()
+        Unit
+    }
+
     @Test fun serverVersionIsSupported() {
         assumeTrue(authUrl != null && backendUrl != null)
         val health = http.newCall(Request.Builder().url("$authUrl/health").build()).execute().use { it.body!!.string() }
         val version = Json.parseToJsonElement(health).jsonObject["version"]!!.jsonPrimitive.content
         assertTrue(version, version.startsWith("0.1."))
-        // AuthKitConfig.SUPPORTED_SERVER is ">=0.1.3 <0.2.0" (native link confirm).
-        assertTrue(version, (version.substringAfterLast('.').toIntOrNull() ?: 0) >= 3)
+        // AuthKitConfig.SUPPORTED_SERVER is ">=0.1.4 <0.2.0" (sign-in methods, /config).
+        assertTrue(version, (version.substringAfterLast('.').toIntOrNull() ?: 0) >= 4)
     }
 
     @Test fun emailCodeSignInTokenAccountsAndDelete() = runBlocking {

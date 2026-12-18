@@ -45,6 +45,50 @@ public data class Passkey(
     val createdAt: String? = null
 )
 
+/** The sign-in methods a server can turn on, as [ServerConfig.methods] names them. */
+public object SignInMethod {
+    public const val EMAIL_PASSWORD: String = "email-password"
+    public const val EMAIL_OTP: String = "email-otp"
+    public const val MAGIC_LINK: String = "magic-link"
+    public const val PASSKEY: String = "passkey"
+    public const val GOOGLE: String = "google"
+    public const val APPLE: String = "apple"
+}
+
+/** `GET /api/auth-kit/config`: the methods this server has on, in display order. */
+@Serializable
+public data class ServerConfig(val methods: List<String> = emptyList(), val version: String? = null) {
+    public fun has(method: String): Boolean = method in methods
+}
+
+/** What [AuthClient.signUpWithEmail] did. */
+public sealed interface SignUpResult {
+    /**
+     * The server emailed a verification link (or, for an address that already has an account,
+     * nothing: the answer is the same so sign-up doesn't reveal who has one). Show "check your
+     * email"; there's no session until the user verifies and signs in.
+     */
+    public data object CheckEmail : SignUpResult
+
+    /** The server doesn't require verification and signed the user in. */
+    public data class SignedIn(val user: User) : SignUpResult
+}
+
+/** What [AuthClient.handle] did with an incoming app link. */
+public sealed interface IncomingLink {
+    /** A magic link or a redirect sign-in: the user is signed in. */
+    public data class SignedIn(val user: User) : IncomingLink
+
+    /** A verification link: the email is verified. It doesn't sign in; offer to. */
+    public data object EmailVerified : IncomingLink
+
+    /** A reset link: ask for a new password, then call [AuthClient.resetPassword] with [token]. */
+    public data class ResetPassword(val token: String) : IncomingLink
+
+    /** A redirect link (e.g. Apple) finished; the accounts are fresh. */
+    public data class Linked(val accounts: List<LinkedAccount>) : IncomingLink
+}
+
 /** The browser flow an app link to the redirect URI finishes. See [AuthClient.pendingRedirect]. */
 public enum class RedirectKind {
     SignIn,
@@ -112,3 +156,25 @@ internal data class LinkConfirmBody(val ticket: String, val codeVerifier: String
 
 @Serializable
 internal data class LinkIntentResponse(val url: String, val expiresIn: Int? = null)
+
+@Serializable
+internal data class EmailOnlyBody(val email: String)
+
+@Serializable
+internal data class SignUpBody(val email: String, val password: String, val name: String)
+
+@Serializable
+internal data class PasswordSignInBody(val email: String, val password: String)
+
+@Serializable
+internal data class MagicLinkBody(val email: String, val name: String? = null)
+
+@Serializable
+internal data class ResetPasswordBody(val token: String, val newPassword: String)
+
+@Serializable
+internal data class ChangePasswordBody(
+    val currentPassword: String,
+    val newPassword: String,
+    val revokeOtherSessions: Boolean
+)
