@@ -64,19 +64,12 @@ internal class AuthHttp(private val config: AuthKitConfig, baseClient: OkHttpCli
 
     private suspend fun execute(request: Request): HttpResult {
         val response = try {
-            client.newCall(request).await()
+            client.newCall(request).awaitFully()
         } catch (e: IOException) {
             throw AuthKitException.Network(e)
         }
-        return response.use {
-            val body = try {
-                it.body?.string().orEmpty()
-            } catch (e: IOException) {
-                throw AuthKitException.Network(e)
-            }
-            if (!it.isSuccessful) throw serverError(it.code, body, it.header("Retry-After"))
-            HttpResult(it.code, body, it.header("set-auth-token"))
-        }
+        if (response.status !in HTTP_OK_RANGE) throw serverError(response.status, response.body, response.retryAfter)
+        return HttpResult(response.status, response.body, response.authToken)
     }
 
     /**
@@ -108,6 +101,7 @@ internal class AuthHttp(private val config: AuthKitConfig, baseClient: OkHttpCli
     companion object {
         const val CHALLENGE_COOKIE = "better-auth-passkey"
         private val JSON = "application/json; charset=utf-8".toMediaType()
+        private val HTTP_OK_RANGE = 200..299
 
         fun serverError(status: Int, body: String, retryAfter: String? = null): AuthKitException.Server {
             val parsed = runCatching { AuthJson.decodeFromString<ErrorBody>(body) }.getOrNull()
@@ -118,11 +112,31 @@ internal class AuthHttp(private val config: AuthKitConfig, baseClient: OkHttpCli
     }
 }
 
-internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+private class ReadResponse(val status: Int, val body: String, val authToken: String?, val retryAfter: String?)
+
+/**
+ * Runs the call and reads the whole body on OkHttp's thread. Reading it after resuming would
+ * touch the socket on the caller's thread (often main) whenever the body hasn't fully arrived
+ * yet, and Android refuses network on the main thread.
+ */
+private suspend fun Call.awaitFully(): ReadResponse = suspendCancellableCoroutine { cont ->
     enqueue(
         object : Callback {
             override fun onResponse(call: Call, response: Response) {
-                cont.resume(response)
+                val read = try {
+                    response.use {
+                        ReadResponse(
+                            it.code,
+                            it.body?.string().orEmpty(),
+                            it.header("set-auth-token"),
+                            it.header("Retry-After")
+                        )
+                    }
+                } catch (e: IOException) {
+                    cont.resumeWithException(e)
+                    return
+                }
+                cont.resume(read)
             }
 
             override fun onFailure(call: Call, e: IOException) {

@@ -1,18 +1,23 @@
 package dev.authkit.ui
 
+import android.util.Log
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.printToLog
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.authkit.core.AuthClient
 import dev.authkit.core.AuthKitConfig
 import dev.authkit.core.AuthState
 import dev.authkit.core.storage.InMemorySessionStore
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -44,13 +49,13 @@ class ScreensTest {
         compose.onNodeWithTag("authkit.email").performTextInput("a@b.com")
         server.enqueue(ok("""{"success":true}"""))
         compose.onNodeWithTag("authkit.sendCode").performClick()
-        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasTag("authkit.code")).fetchSemanticsNodes().isNotEmpty() }
+        waitOrDump { compose.onAllNodes(hasTag("authkit.code")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("We sent a 6-digit code to a@b.com.").assertIsDisplayed()
 
         compose.onNodeWithTag("authkit.code").performTextInput("123456")
         server.enqueue(ok("""{"token":"s","user":$user}""").setHeader("set-auth-token", "s"))
         compose.onNodeWithTag("authkit.verifyCode").performClick()
-        compose.waitUntil(TIMEOUT) { client.state.value is AuthState.SignedIn }
+        waitOrDump { client.state.value is AuthState.SignedIn }
     }
 
     @Test fun wrongCodeShowsTheAppsCopy() {
@@ -64,11 +69,11 @@ class ScreensTest {
         compose.onNodeWithTag("authkit.email").performTextInput("a@b.com")
         server.enqueue(ok("{}"))
         compose.onNodeWithTag("authkit.sendCode").performClick()
-        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasTag("authkit.code")).fetchSemanticsNodes().isNotEmpty() }
+        waitOrDump { compose.onAllNodes(hasTag("authkit.code")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("authkit.code").performTextInput("000000")
         server.enqueue(ok("""{"code":"INVALID_OTP","message":"Invalid OTP"}""").setResponseCode(400))
         compose.onNodeWithTag("authkit.verifyCode").performClick()
-        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasTag("authkit.error")).fetchSemanticsNodes().isNotEmpty() }
+        waitOrDump { compose.onAllNodes(hasTag("authkit.error")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("authkit.error").assertTextEquals("Hmm, that code isn't right.")
     }
 
@@ -78,7 +83,7 @@ class ScreensTest {
         server.enqueue(ok("""[{"id":"a1","providerId":"google","accountId":"g","userId":"u1","scopes":[]}]"""))
         server.enqueue(ok("[]"))
         compose.setContent { MaterialTheme { AccountScreen(client, methods = listOf("email-otp")) } }
-        compose.waitUntil(TIMEOUT) {
+        waitOrDump {
             compose.onAllNodes(hasTag("authkit.account.google")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Signed in as a@b.com").assertIsDisplayed()
@@ -87,7 +92,7 @@ class ScreensTest {
         compose.onNodeWithText("Delete your account?").assertIsDisplayed()
         server.enqueue(ok("""{"success":true}"""))
         compose.onNodeWithTag("authkit.confirmDelete").performClick()
-        compose.waitUntil(TIMEOUT) { client.state.value == AuthState.SignedOut }
+        waitOrDump { client.state.value == AuthState.SignedOut }
         assertEquals(AuthState.SignedOut, client.state.value)
         assertTrue(server.requestCount >= 4)
     }
@@ -102,7 +107,7 @@ class ScreensTest {
                 AccountScreen(client, linkProviders = listOf("apple", "google"), methods = listOf("google", "apple"))
             }
         }
-        compose.waitUntil(TIMEOUT) {
+        waitOrDump {
             compose.onAllNodes(hasTag("authkit.account.google")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Connect Apple").assertExists()
@@ -112,7 +117,7 @@ class ScreensTest {
     @Test fun methodsComeFromTheServer_passwordSignInAndUnverifiedEmail() {
         server.enqueue(ok("""{"methods":["email-password","magic-link","google"],"version":"0.1.4"}"""))
         compose.setContent { MaterialTheme { SignInScreen(client) } }
-        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasTag("authkit.password")).fetchSemanticsNodes().isNotEmpty() }
+        waitOrDump { compose.onAllNodes(hasTag("authkit.password")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("authkit.sendMagicLink").assertExists()
         assertTrue(compose.onAllNodes(hasTag("authkit.sendCode")).fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodes(hasTag("authkit.passkey")).fetchSemanticsNodes().isEmpty())
@@ -123,7 +128,7 @@ class ScreensTest {
         compose.onNodeWithTag("authkit.password").performTextInput("password123")
         server.enqueue(ok("""{"code":"EMAIL_NOT_VERIFIED","message":"x"}""").setResponseCode(403))
         compose.onNodeWithTag("authkit.signInPassword").performClick()
-        compose.waitUntil(TIMEOUT) {
+        waitOrDump {
             compose.onAllNodes(hasTag("authkit.checkEmail")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Confirm your email: we sent a link to a@b.com. Then sign in.").assertExists()
@@ -132,7 +137,7 @@ class ScreensTest {
         compose.onNodeWithTag("authkit.password").performTextInput("password123")
         server.enqueue(ok("""{"token":"s","user":$user}""").setHeader("set-auth-token", "s"))
         compose.onNodeWithTag("authkit.signInPassword").performClick()
-        compose.waitUntil(TIMEOUT) { client.state.value is AuthState.SignedIn }
+        waitOrDump { client.state.value is AuthState.SignedIn }
     }
 
     @Test fun resetLinkShowsTheResetScreen() {
@@ -147,14 +152,14 @@ class ScreensTest {
             }
         }
         runBlocking { model.handleLink("https://app.example/auth/reset-password?token=r1") }
-        compose.waitUntil(TIMEOUT) {
+        waitOrDump {
             compose.onAllNodes(hasTag("authkit.newPassword")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("authkit.newPassword").performTextInput("password123")
         compose.onNodeWithTag("authkit.confirmPassword").performTextInput("password123")
         server.enqueue(ok("""{"status":true}"""))
         compose.onNodeWithTag("authkit.savePassword").performClick()
-        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasTag("authkit.notice")).fetchSemanticsNodes().isNotEmpty() }
+        waitOrDump { compose.onAllNodes(hasTag("authkit.notice")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Your password is changed. Sign in with it.").assertExists()
     }
 
@@ -164,7 +169,7 @@ class ScreensTest {
         server.enqueue(ok("""[{"id":"a1","providerId":"credential","accountId":"u1","userId":"u1","scopes":[]}]"""))
         server.enqueue(ok("[]"))
         compose.setContent { MaterialTheme { AccountScreen(client, methods = listOf("email-password")) } }
-        compose.waitUntil(TIMEOUT) {
+        waitOrDump {
             compose.onAllNodes(hasTag("authkit.changePassword")).fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(compose.onAllNodes(hasTag("authkit.account.email")).fetchSemanticsNodes().isEmpty())
@@ -174,16 +179,33 @@ class ScreensTest {
         compose.onNodeWithTag("authkit.newPassword").performTextInput("password456")
         server.enqueue(ok("""{"token":"s2","user":$user}""").setHeader("set-auth-token", "s2.sig"))
         compose.onNodeWithTag("authkit.savePassword").performClick()
-        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasTag("authkit.notice")).fetchSemanticsNodes().isNotEmpty() }
+        waitOrDump { compose.onAllNodes(hasTag("authkit.notice")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Your password is changed.").assertExists()
     }
 
+    /** waitUntil that, on timeout, logs what the server got and the screen showed (tag ScreensTest). */
+    private fun waitOrDump(condition: () -> Boolean) {
+        try {
+            compose.waitUntil(TIMEOUT, condition)
+        } catch (e: ComposeTimeoutException) {
+            Log.e(LOG_TAG, "timed out; ${server.requestCount} requests, state ${client.state.value}")
+            repeat(server.requestCount) {
+                val r = server.takeRequest(1, TimeUnit.SECONDS) ?: return@repeat
+                Log.e(LOG_TAG, "${r.method} ${r.path} ${r.body.readUtf8()}")
+            }
+            val roots = compose.onAllNodes(isRoot())
+            roots.fetchSemanticsNodes().indices.forEach { roots[it].printToLog(LOG_TAG) }
+            throw e
+        }
+    }
+
     private fun awaitTag(tag: String) =
-        compose.waitUntil(TIMEOUT) { compose.onAllNodes(hasTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+        waitOrDump { compose.onAllNodes(hasTag(tag)).fetchSemanticsNodes().isNotEmpty() }
 
     private fun hasTag(tag: String) = androidx.compose.ui.test.hasTestTag(tag)
 
     private companion object {
         const val TIMEOUT = 20_000L
+        const val LOG_TAG = "ScreensTest"
     }
 }
